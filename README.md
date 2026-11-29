@@ -197,6 +197,8 @@ Four achievements come with it: one for each act, and one for finishing all eigh
 end Director Měřička's van goes to your garage, if there is room. The debug console's `camp <1-8>` takes you to a
 chapter's ψ, and `camp win` finishes the chapter you are in.
 
+The story's character portraits in `portraits/` were made with ChatGPT's image generator.
+
 ## Fishing
 
 Wooden jetties stand on the banks of the rivers, the lakes and the sea (in Brno: the reservoir, the Svratka and the

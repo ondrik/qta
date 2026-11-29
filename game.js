@@ -12465,7 +12465,150 @@ const CAST = {
   tunneler: { name: 'The Tunneler', role: 'P.L.A.N.C.K.', col: '#e0b84a' },
   chair: { name: 'The committee', role: 'FIT BUT · room D105', col: '#d8c38a' },
 };
+// ---- the portraits: illustrated busts (vector, 200 x 200), one per member of the cast, drawn into the talk cards
+// and the radio card; the eyes blink and the Director's lens and the Collapser's visor glow on top (see drawFace)
+const PORTRAIT_SVG = (() => {
+  const head = 'M100 46 C123 46 137 62 137 84 C137 108 124 128 100 134 C76 128 63 108 63 84 C63 62 77 46 100 46 Z';
+  const skinDefs = (id, hi, lo) => `<radialGradient id="${id}" cx="0.42" cy="0.36" r="0.75"><stop offset="0" stop-color="${hi}"/><stop offset="0.7" stop-color="${hi}"/><stop offset="1" stop-color="${lo}"/></radialGradient>`;
+  const neck = (hi, lo) => `<path d="M85 112 L85 152 L115 152 L115 112 Z" fill="${hi}"/><path d="M85 118 Q100 136 115 118 L115 132 Q100 142 85 132 Z" fill="${lo}" opacity=".55"/>`;
+  const ears = (hi, lo) => `<ellipse cx="64" cy="91" rx="6.5" ry="10.5" fill="${hi}"/><ellipse cx="136" cy="91" rx="6.5" ry="10.5" fill="${hi}"/><path d="M62 86 Q60 92 64 98" stroke="${lo}" stroke-width="1.6" fill="none"/><path d="M138 86 Q140 92 136 98" stroke="${lo}" stroke-width="1.6" fill="none"/>`;
+  const eye = (x, iris, ry = 5.8) => `<ellipse cx="${x}" cy="90" rx="8.6" ry="${ry}" fill="#fbfbf8"/><circle cx="${x + 0.5}" cy="90.5" r="${Math.min(4.8, ry)}" fill="${iris}"/><circle cx="${x + 0.5}" cy="90.5" r="2.3" fill="#141414"/><circle cx="${x + 2.2}" cy="88.6" r="1.4" fill="#fff"/><path d="M${x - 9} 89 Q${x} ${90 - ry - 3.2} ${x + 9} 89" stroke="#2a1d17" stroke-width="2.3" fill="none" stroke-linecap="round"/>`;
+  const eyes = (iris, ry) => eye(84, iris, ry) + eye(116, iris, ry);
+  const nose = lo => `<path d="M101 92 Q97 103 98 107 Q101 110 106 107" stroke="${lo}" stroke-width="1.8" fill="none" stroke-linecap="round"/>`;
+  const blush = (c, o = 0.28) => `<ellipse cx="78" cy="106" rx="8" ry="4.5" fill="${c}" opacity="${o}"/><ellipse cx="122" cy="106" rx="8" ry="4.5" fill="${c}" opacity="${o}"/>`;
+  const svg = (defs, body) => `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 200 200"><defs>${defs}</defs>${body}</svg>`;
+  const shoulders = 'M14 200 C18 170 42 154 78 148 L122 148 C158 154 182 170 186 200 Z';
+  const P = {};
+  P.bara = svg(skinDefs('sk', '#f6d0b0', '#dba27f') + '<linearGradient id="hd" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#14b8ef"/><stop offset="1" stop-color="#0079a8"/></linearGradient><linearGradient id="hr" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5a3620"/><stop offset="1" stop-color="#2e1a0e"/></linearGradient>',
+    '<line x1="74" y1="20" x2="128" y2="50" stroke="#f4c430" stroke-width="5" stroke-linecap="round"/><path d="M124 47 L134 53 L127 52 Z" fill="#3b2a1a"/>' +
+    '<circle cx="100" cy="38" r="19" fill="url(#hr)"/><path d="M86 34 Q100 24 114 34" stroke="#7a4a2a" stroke-width="2" fill="none"/>' +
+    '<path d="M60 86 C56 52 78 36 100 36 C122 36 144 52 140 86 C140 100 138 112 134 122 L66 122 C62 112 60 100 60 86 Z" fill="url(#hr)"/>' +
+    neck('#f0c4a0', '#c98e6c') + `<path d="${shoulders}" fill="url(#hd)"/>` +
+    '<path d="M66 152 C66 136 82 128 100 128 C118 128 134 136 134 152 C124 144 112 141 100 141 C88 141 76 144 66 152 Z" fill="#0090c4"/>' +
+    '<path d="M93 152 L91 164" stroke="#eef6fa" stroke-width="2.4" stroke-linecap="round"/><path d="M107 152 L109 166" stroke="#eef6fa" stroke-width="2.4" stroke-linecap="round"/><circle cx="91" cy="165" r="2.4" fill="#eef6fa"/><circle cx="109" cy="167" r="2.4" fill="#eef6fa"/>' +
+    '<text x="100" y="184" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="bold" font-size="14" fill="#ffffff" letter-spacing="1">FIT</text>' +
+    ears('#f2c7a3', '#c98e6c') + `<path d="${head}" fill="url(#sk)"/>` + blush('#ef7d6e') +
+    '<g fill="#b8785a" opacity=".55"><circle cx="76" cy="101" r="1"/><circle cx="81" cy="104" r="1"/><circle cx="73" cy="105" r="0.9"/><circle cx="124" cy="101" r="1"/><circle cx="119" cy="104" r="1"/><circle cx="127" cy="105" r="0.9"/></g>' +
+    eyes('#6b4426') + '<path d="M74 78 Q84 72 94 77" stroke="#3b2414" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M106 77 Q116 72 126 78" stroke="#3b2414" stroke-width="3" fill="none" stroke-linecap="round"/>' +
+    nose('#c98e6c') + '<path d="M89 117 Q100 126 111 117" stroke="#9a4440" stroke-width="2.4" fill="none" stroke-linecap="round"/><path d="M93 119 Q100 123 107 119" fill="#fff" opacity=".7"/>' +
+    '<path d="M63 82 C64 56 84 44 102 46 C122 48 137 60 138 82 C130 70 120 62 106 62 C100 72 86 78 63 82 Z" fill="url(#hr)"/><path d="M64 82 C59 98 62 114 70 124 C67 108 67 94 71 84 Z" fill="url(#hr)"/><path d="M137 82 C141 98 138 112 131 122 C134 108 133 94 129 84 Z" fill="url(#hr)"/>' +
+    '<path d="M82 52 Q96 48 108 54" stroke="#7a4a2a" stroke-width="2" fill="none" opacity=".8"/>' +
+    '<g stroke="#262626" stroke-width="2.6" fill="rgba(200,230,255,.12)"><circle cx="84" cy="90" r="12.5"/><circle cx="116" cy="90" r="12.5"/></g><path d="M96.5 89 Q100 85.5 103.5 89" stroke="#262626" stroke-width="2.4" fill="none"/><path d="M71.5 88 L64 86" stroke="#262626" stroke-width="2.2"/><path d="M128.5 88 L136 86" stroke="#262626" stroke-width="2.2"/><path d="M76 83 L82 81" stroke="#fff" stroke-width="1.6" opacity=".7"/><path d="M108 83 L114 81" stroke="#fff" stroke-width="1.6" opacity=".7"/>');
+  P.mer = svg(skinDefs('sk', '#efc6a3', '#c4906f') + '<linearGradient id="su" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#24272e"/><stop offset="1" stop-color="#0c0d10"/></linearGradient><radialGradient id="ln" cx="0.4" cy="0.4" r="0.7"><stop offset="0" stop-color="#ffb3a8"/><stop offset="0.45" stop-color="#ff3b30"/><stop offset="1" stop-color="#6e0d0a"/></radialGradient>',
+    neck('#e8bc98', '#b98564') + `<path d="${shoulders}" fill="url(#su)"/>` +
+    '<path d="M82 146 L100 188 L118 146 Z" fill="#f2f2f0"/><path d="M95.5 152 L104.5 152 L107 184 L100 196 L93 184 Z" fill="#7a1420"/><path d="M95.5 152 L104.5 152 L102 160 L98 160 Z" fill="#5e0f18"/>' +
+    '<path d="M80 146 L98 196 L84 200 L58 160 Z" fill="#1c1f26"/><path d="M120 146 L102 196 L116 200 L142 160 Z" fill="#1c1f26"/><path d="M82 146 L91 168 L78 158 Z" fill="#fff"/><path d="M118 146 L109 168 L122 158 Z" fill="#fff"/>' +
+    '<circle cx="68" cy="174" r="5.5" fill="#c9a227"/><ellipse cx="68" cy="174" rx="3.6" ry="2.2" fill="#2a2a2a"/><circle cx="68" cy="174" r="1.2" fill="#c9a227"/>' +
+    ears('#e9bd99', '#b98564') + `<path d="${head}" fill="url(#sk)"/>` +
+    '<path d="M70 102 Q76 112 84 110" stroke="#b98564" stroke-width="1.6" fill="none" opacity=".8"/><path d="M130 102 Q124 112 116 110" stroke="#b98564" stroke-width="1.6" fill="none" opacity=".8"/><path d="M88 66 Q100 62 112 66" stroke="#c4906f" stroke-width="1.4" fill="none" opacity=".7"/>' +
+    eyes('#4f6f86', 4.6) + '<path d="M73 77 L95 83" stroke="#6b7178" stroke-width="3.6" stroke-linecap="round"/><path d="M127 77 L105 83" stroke="#6b7178" stroke-width="3.6" stroke-linecap="round"/>' +
+    nose('#b98564') + '<path d="M87 113 Q100 107 113 113 Q100 111 87 113 Z" fill="#9aa1a8"/><path d="M91 121 Q100 118 109 121" stroke="#8a3a36" stroke-width="2.2" fill="none" stroke-linecap="round"/>' +
+    '<path d="M62 84 C60 54 80 40 100 40 C124 40 140 54 138 84 C134 66 122 56 100 56 C82 56 68 64 62 84 Z" fill="#a9b0b8"/><g stroke="#868e97" stroke-width="1.4" fill="none"><path d="M74 54 Q96 46 126 58"/><path d="M70 62 Q96 52 132 66"/><path d="M68 70 Q90 60 134 74"/></g><path d="M63 80 Q62 84 64 88" stroke="#a9b0b8" stroke-width="4" fill="none"/><path d="M137 80 Q138 84 136 88" stroke="#a9b0b8" stroke-width="4" fill="none"/>' +
+    '<circle cx="116" cy="90" r="11" fill="url(#ln)" opacity=".85"/><circle cx="116" cy="90" r="11" stroke="#d7dce1" stroke-width="2.8" fill="none"/><path d="M125 97 C134 112 130 132 138 150" stroke="#d7dce1" stroke-width="1.3" fill="none"/>');
+  P.you = svg(skinDefs('sk', '#dcaa7c', '#ad7a4f') + '<linearGradient id="jk" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6b4430"/><stop offset="1" stop-color="#3a2418"/></linearGradient>',
+    neck('#d4a072', '#a7744a') + `<path d="${shoulders}" fill="url(#jk)"/>` + '<path d="M84 148 L100 176 L116 148 Z" fill="#e9e6df"/>' +
+    '<path d="M70 150 L82 124 L95 152 L86 172 Z" fill="#7c5038"/><path d="M130 150 L118 124 L105 152 L114 172 Z" fill="#7c5038"/><path d="M100 176 L100 200" stroke="#2a1a10" stroke-width="2"/><circle cx="94" cy="186" r="1.6" fill="#c9a227"/>' +
+    ears('#d6a274', '#a7744a') + `<path d="${head}" fill="url(#sk)"/>` +
+    '<path d="M70 104 C74 124 88 134 100 134 C112 134 126 124 130 104 C124 118 112 124 100 124 C88 124 76 118 70 104 Z" fill="#5a3e2a" opacity=".28"/>' +
+    eyes('#4a6a34') + '<path d="M74 79 Q84 75 94 79" stroke="#2b1d14" stroke-width="3.2" fill="none" stroke-linecap="round"/><path d="M106 79 Q116 75 126 79" stroke="#2b1d14" stroke-width="3.2" fill="none" stroke-linecap="round"/>' +
+    nose('#a7744a') + '<path d="M90 119 Q101 123 111 115" stroke="#7d3c34" stroke-width="2.3" fill="none" stroke-linecap="round"/>' +
+    '<path d="M64 84 Q62 76 66 70 L72 74 Q68 80 68 88 Z" fill="#2b1d14"/><path d="M136 84 Q138 76 134 70 L128 74 Q132 80 132 88 Z" fill="#2b1d14"/>' +
+    '<path d="M60 76 C60 46 82 34 102 34 C124 34 142 48 141 76 Z" fill="#c0392b"/><path d="M76 46 Q100 36 124 46" stroke="#e05545" stroke-width="2.4" fill="none"/><path d="M100 34 L100 76" stroke="#a93226" stroke-width="1.6"/><circle cx="100" cy="35" r="3" fill="#a93226"/>' +
+    '<path d="M60 74 C80 70 120 70 141 74 C150 76 160 80 162 84 C140 82 118 80 100 80 C84 80 70 80 58 82 Z" fill="#a93226"/>');
+  P.coll = svg('<linearGradient id="hm" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5d6e80"/><stop offset="1" stop-color="#253039"/></linearGradient><linearGradient id="ar" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a4e62"/><stop offset="1" stop-color="#1a2530"/></linearGradient><radialGradient id="gl" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#7ff6ff" stop-opacity=".7"/><stop offset="1" stop-color="#7ff6ff" stop-opacity="0"/></radialGradient>',
+    '<path d="M84 116 L84 152 L116 152 L116 116 Z" fill="#1d2731"/>' + '<path d="M8 200 C12 166 40 150 76 146 L124 146 C160 150 188 166 192 200 Z" fill="url(#ar)"/>' +
+    '<ellipse cx="40" cy="168" rx="28" ry="18" fill="#46607a"/><ellipse cx="160" cy="168" rx="28" ry="18" fill="#46607a"/><path d="M18 168 Q40 152 62 168" stroke="#7ff6ff" stroke-width="2" fill="none" opacity=".6"/><path d="M138 168 Q160 152 182 168" stroke="#7ff6ff" stroke-width="2" fill="none" opacity=".6"/>' +
+    '<circle cx="100" cy="178" r="15" fill="#101a22" stroke="#7ff6ff" stroke-width="2.4"/><text x="100" y="186" text-anchor="middle" font-family="Georgia, serif" font-style="italic" font-weight="bold" font-size="21" fill="#7ff6ff">ħ</text>' +
+    '<path d="M58 88 C58 50 80 36 100 36 C120 36 142 50 142 88 C142 114 128 132 100 138 C72 132 58 114 58 88 Z" fill="url(#hm)"/><path d="M100 36 L100 60" stroke="#7d8c9b" stroke-width="3"/><path d="M76 46 Q100 34 124 46" stroke="#8e9eae" stroke-width="2" fill="none"/>' +
+    '<ellipse cx="100" cy="90" rx="52" ry="20" fill="url(#gl)"/><path d="M68 80 L132 80 L128 99 L72 99 Z" fill="#0b1820"/><path d="M71 83 L129 83 L126 96 L74 96 Z" fill="#7ff6ff"/><path d="M74 85 L104 85" stroke="#e8feff" stroke-width="2" opacity=".9"/>' +
+    '<g fill="#1b242c"><rect x="86" y="112" width="4" height="12" rx="2"/><rect x="94" y="112" width="4" height="14" rx="2"/><rect x="102" y="112" width="4" height="14" rx="2"/><rect x="110" y="112" width="4" height="12" rx="2"/></g>');
+  P.spooky = svg(skinDefs('sk', '#f8dcc6', '#dcae8e') + '<linearGradient id="hw" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9d0d8"/></linearGradient>',
+    '<path d="M56 90 C52 50 78 34 100 34 C122 34 148 50 144 90 L144 126 C136 130 128 128 122 124 L78 124 C72 128 64 130 56 126 Z" fill="url(#hw)"/>' +
+    '<path d="M83 112 L83 152 L117 152 L117 112 Z" fill="#f2cfb4"/><path d="M80 126 L80 152 L120 152 L120 126 Q100 136 80 126 Z" fill="#1b1d22"/>' + `<path d="${shoulders}" fill="#15171b"/>` +
+    '<path d="M100 140 L100 200" stroke="#3cf0ff" stroke-width="2.4"/><path d="M60 162 Q80 154 96 158" stroke="#2a2d33" stroke-width="2" fill="none"/><path d="M140 162 Q120 154 104 158" stroke="#2a2d33" stroke-width="2" fill="none"/>' +
+    ears('#f4d2b8', '#d1a385') + `<path d="${head}" fill="url(#sk)"/>` + blush('#e88a8a', 0.18) + nose('#d1a385') +
+    '<path d="M89 117 Q100 122 112 115 Q101 125 89 117 Z" fill="#c0392b"/>' +
+    '<path d="M72 84 Q72 80 76 80 L94 80 Q98 80 97 85 L95 95 Q94 99 90 99 L78 99 Q73 99 72 95 Z" fill="#0b0b0d"/><path d="M128 84 Q128 80 124 80 L106 80 Q102 80 103 85 L105 95 Q106 99 110 99 L122 99 Q127 99 128 95 Z" fill="#0b0b0d"/><path d="M97 84 L103 84" stroke="#0b0b0d" stroke-width="2.6"/><path d="M77 83 L86 82" stroke="#fff" stroke-width="1.6" opacity=".5"/><path d="M108 83 L117 82" stroke="#fff" stroke-width="1.6" opacity=".5"/>' +
+    '<path d="M62 76 C62 48 82 40 100 40 C118 40 138 48 138 76 L62 76 Z" fill="url(#hw)"/><g stroke="#c3cad3" stroke-width="1.3"><path d="M78 50 L76 76"/><path d="M92 44 L91 76"/><path d="M108 44 L109 76"/><path d="M122 50 L124 76"/></g><path d="M60 76 C56 96 58 114 62 124 L66 124 C62 108 62 94 64 78 Z" fill="url(#hw)"/><path d="M140 76 C144 96 142 114 138 124 L134 124 C138 108 138 94 136 78 Z" fill="url(#hw)"/>' +
+    '<circle cx="138" cy="96" r="3.4" fill="#3cf0ff"/><path d="M138 99 Q140 112 132 124" stroke="#3cf0ff" stroke-width="1.2" fill="none"/>');
+  P.bigbang = svg(skinDefs('sk', '#d79a6c', '#a5683f') + '<linearGradient id="ys" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffcf2a"/><stop offset="1" stop-color="#c48f00"/></linearGradient>',
+    '<path d="M78 108 L78 152 L122 152 L122 108 Z" fill="#c98a5e"/><path d="M78 118 Q100 140 122 118 L122 134 Q100 146 78 134 Z" fill="#9c6239" opacity=".6"/>' +
+    '<path d="M2 200 C6 160 40 144 76 142 L124 142 C160 144 194 160 198 200 Z" fill="url(#ys)"/><path d="M76 142 Q100 156 124 142" stroke="#a87a00" stroke-width="3" fill="none"/>' +
+    '<circle cx="100" cy="182" r="17" fill="#c0392b"/><g stroke="#fff3b0" stroke-width="2.4" stroke-linecap="round"><path d="M100 170 L100 194"/><path d="M88 182 L112 182"/><path d="M91 173 L109 191"/><path d="M109 173 L91 191"/></g><circle cx="100" cy="182" r="4" fill="#fff3b0"/>' +
+    '<ellipse cx="58" cy="90" rx="8" ry="12" fill="#cf9264"/><ellipse cx="142" cy="90" rx="8" ry="12" fill="#cf9264"/>' +
+    '<path d="M100 42 C130 42 144 62 144 86 C144 116 128 136 100 140 C72 136 56 116 56 86 C56 62 70 42 100 42 Z" fill="url(#sk)"/><ellipse cx="86" cy="54" rx="14" ry="6" fill="#fff" opacity=".28"/>' +
+    eyes('#3b2a1a', 5) + '<path d="M70 78 Q84 68 96 76" stroke="#2a1a10" stroke-width="5.4" fill="none" stroke-linecap="round"/><path d="M104 76 Q116 68 130 78" stroke="#2a1a10" stroke-width="5.4" fill="none" stroke-linecap="round"/>' +
+    '<path d="M100 92 Q95 104 96 109 Q100 113 106 109" stroke="#9c6239" stroke-width="2.2" fill="none"/>' +
+    '<path d="M80 116 Q100 138 120 116 Z" fill="#5e1f1a"/><path d="M82 117 Q100 124 118 117 L117 121 Q100 126 83 121 Z" fill="#fff"/><path d="M80 116 Q100 138 120 116" stroke="#6b2e2a" stroke-width="2.4" fill="none"/>');
+  P.tunneler = svg(skinDefs('sk', '#e0b48c', '#b38259') + '<radialGradient id="lp" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#fffbd8"/><stop offset="0.5" stop-color="#fff3a0" stop-opacity=".6"/><stop offset="1" stop-color="#fff3a0" stop-opacity="0"/></radialGradient>',
+    neck('#d8a982', '#a8774f') + `<path d="${shoulders}" fill="#8c6d46"/>` +
+    '<path d="M64 200 L72 152 L86 150 L84 200 Z" fill="#6d5a3e"/><path d="M136 200 L128 152 L114 150 L116 200 Z" fill="#6d5a3e"/><rect x="72" y="176" width="56" height="24" fill="#6d5a3e"/><circle cx="80" cy="160" r="3" fill="#c9a227"/><circle cx="120" cy="160" r="3" fill="#c9a227"/>' +
+    ears('#dcae86', '#a8774f') + `<path d="${head}" fill="url(#sk)"/>` +
+    '<path d="M70 106 C74 124 88 134 100 134 C112 134 126 124 130 106 C122 118 112 122 100 122 C88 122 78 118 70 106 Z" fill="#5c4530" opacity=".45"/>' +
+    '<ellipse cx="76" cy="110" rx="7" ry="4" fill="#6d5a3e" opacity=".35"/><ellipse cx="126" cy="70" rx="6" ry="3" fill="#6d5a3e" opacity=".3"/>' +
+    nose('#a8774f') + '<path d="M90 119 Q100 121 110 118" stroke="#7d3c34" stroke-width="2.3" fill="none" stroke-linecap="round"/>' +
+    '<path d="M62 86 L138 86" stroke="#3a3a3a" stroke-width="6"/><circle cx="84" cy="88" r="12" fill="#2a2a2a"/><circle cx="116" cy="88" r="12" fill="#2a2a2a"/><circle cx="84" cy="88" r="8.6" fill="#8fd3ff"/><circle cx="116" cy="88" r="8.6" fill="#8fd3ff"/><path d="M79 84 Q84 80 89 83" stroke="#fff" stroke-width="1.8" fill="none"/><path d="M111 84 Q116 80 121 83" stroke="#fff" stroke-width="1.8" fill="none"/>' +
+    '<path d="M58 74 C58 42 80 30 100 30 C120 30 142 42 142 74 Z" fill="#e0b84a"/><path d="M100 30 L100 74" stroke="#c9a03a" stroke-width="5"/><path d="M76 40 Q100 30 124 40" stroke="#f3d27a" stroke-width="2.4" fill="none"/>' +
+    '<ellipse cx="100" cy="75" rx="47" ry="7" fill="#c9a03a"/><rect x="90" y="40" width="20" height="16" rx="4" fill="#4a4a4a"/><circle cx="100" cy="48" r="16" fill="url(#lp)"/><circle cx="100" cy="48" r="6.5" fill="#fffbd8"/>');
+  P.chair = svg(skinDefs('sk', '#f2cdb0', '#d0a080') + '<linearGradient id="tw" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7a6248"/><stop offset="1" stop-color="#4c3c2b"/></linearGradient><pattern id="ck" width="10" height="10" patternUnits="userSpaceOnUse"><path d="M0 5 L10 5 M5 0 L5 10" stroke="#8d7558" stroke-width="1" opacity=".55"/></pattern>',
+    neck('#ebc3a3', '#c49372') + `<path d="${shoulders}" fill="url(#tw)"/><path d="${shoulders}" fill="url(#ck)"/>` +
+    '<path d="M82 146 L100 180 L118 146 Z" fill="#efe9dc"/><path d="M86 152 L100 158 L86 164 Z" fill="#7a1420"/><path d="M114 152 L100 158 L114 164 Z" fill="#7a1420"/><circle cx="100" cy="158" r="3" fill="#5e0f18"/>' +
+    '<path d="M80 146 L96 196 L84 200 L60 158 Z" fill="#5d4a36"/><path d="M120 146 L104 196 L116 200 L140 158 Z" fill="#5d4a36"/>' +
+    ears('#edc7a8', '#c49372') + `<path d="${head}" fill="url(#sk)"/><ellipse cx="92" cy="56" rx="16" ry="6" fill="#fff" opacity=".3"/>` +
+    '<path d="M64 98 C58 82 60 70 68 64 C66 76 68 86 72 94 Z" fill="#e9e9e9"/><path d="M136 98 C142 82 140 70 132 64 C134 76 132 86 128 94 Z" fill="#e9e9e9"/>' +
+    eyes('#5a6d7a', 5) + '<path d="M72 79 Q84 72 95 79" stroke="#e3e3e3" stroke-width="4.4" fill="none" stroke-linecap="round"/><path d="M105 79 Q116 72 128 79" stroke="#e3e3e3" stroke-width="4.4" fill="none" stroke-linecap="round"/>' +
+    nose('#c49372') + '<path d="M68 104 C70 130 86 150 100 152 C114 150 130 130 132 104 C124 116 112 122 100 122 C88 122 76 116 68 104 Z" fill="#ececec"/><g stroke="#cfcfcf" stroke-width="1.2" fill="none"><path d="M84 126 Q88 138 94 146"/><path d="M100 126 L100 148"/><path d="M116 126 Q112 138 106 146"/></g>' +
+    '<path d="M84 114 Q100 106 116 114 Q108 120 100 116 Q92 120 84 114 Z" fill="#f4f4f4"/>' +
+    '<g stroke="#3a3a3a" stroke-width="2.2" fill="rgba(220,235,255,.12)"><path d="M73 90 L95 90 L94 99 Q84 103 74 99 Z"/><path d="M105 90 L127 90 L126 99 Q116 103 106 99 Z"/></g><path d="M95 91 L105 91" stroke="#3a3a3a" stroke-width="2"/>');
+  return P;
+})();
+// where each one's eyes are (for blinking) and what glows; null: eyes hidden behind glasses, goggles or a visor
+const PORTRAIT_FX = { bara: { blink: '#f6d0b0' }, mer: { lens: true }, you: { blink: '#dcaa7c' }, bigbang: { blink: '#d79a6c' }, coll: { visor: true }, spooky: { ear: true }, tunneler: { lamp: true }, chair: {} };
+// painted portraits (portraits/<who>.webp, 320 x 320) take the place of the drawn ones where there is one
+const PORTRAIT_FILES = ['bara', 'mer', 'you', 'coll', 'spooky', 'bigbang', 'tunneler', 'chair'], PORTRAIT_PIC = {};
+function portraitPic(k) {
+  if (!PORTRAIT_FILES.includes(k)) return null;
+  let im = PORTRAIT_PIC[k];
+  if (!im) { im = PORTRAIT_PIC[k] = new Image(); im.src = `portraits/${k}.webp`; }
+  return im.complete && im.naturalWidth ? im : null;
+}
+if (BRNO) for (const k of PORTRAIT_FILES) portraitPic(k); // (fetched at once, so that they are there, and kept for playing offline)
+const PORTRAIT_IMG = {};
+function portraitImg(k) {
+  if (!PORTRAIT_SVG[k]) return null;
+  let im = PORTRAIT_IMG[k];
+  if (!im) { im = PORTRAIT_IMG[k] = new Image(); im.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(PORTRAIT_SVG[k]); }
+  return im.complete && im.naturalWidth ? im : null;
+}
 function drawFace(k, x, y, s, radio) { // (x, y the box's top left, s its side)
+  const pic = portraitPic(k);
+  if (pic) {
+    ctx.drawImage(pic, x, y, s, s);
+    if (radio) { ctx.fillStyle = 'rgba(120,200,255,.07)'; for (let i = 0; i < s; i += 3) ctx.fillRect(x, y + i, s, 1); } // (scan lines: it's a call)
+    ctx.strokeStyle = (CAST[k] || CAST.you).col; ctx.lineWidth = 2; ctx.strokeRect(x + 1, y + 1, s - 2, s - 2);
+    return;
+  }
+  const im = portraitImg(k);
+  if (im) { // the illustrated portrait, a little cropped; then what moves: a blink now and then, the lens, the visor, the lamp
+    ctx.save(); ctx.beginPath(); ctx.rect(x, y, s, s); ctx.clip();
+    const bg = ctx.createLinearGradient(x, y, x, y + s); bg.addColorStop(0, radio ? '#16202c' : '#1d2a3a'); bg.addColorStop(1, '#0b1018'); ctx.fillStyle = bg; ctx.fillRect(x, y, s, s);
+    ctx.drawImage(im, 10, 8, 180, 180, x, y, s, s);
+    const f = PORTRAIT_FX[k] || {}, rt = performance.now() / 1000, X = v => x + (v - 10) * s / 180, Y = v => y + (v - 8) * s / 180, S = v => v * s / 180; // (real time: a scene pauses the game)
+    if (f.blink && (rt + k.length * 1.7) % 4.6 < 0.14) for (const ex of [84, 116]) {
+      ctx.fillStyle = f.blink; ctx.beginPath(); ctx.ellipse(X(ex), Y(90), S(9.8), S(7), 0, 0, TAU); ctx.fill();
+      ctx.strokeStyle = '#2a1d17'; ctx.lineWidth = Math.max(1, S(2.2)); ctx.beginPath(); ctx.moveTo(X(ex - 9), Y(91)); ctx.quadraticCurveTo(X(ex), Y(94.5), X(ex + 9), Y(91)); ctx.stroke();
+    }
+    const pulse = 0.5 + 0.5 * Math.sin(rt * 3.2);
+    ctx.globalCompositeOperation = 'lighter';
+    if (f.lens) { ctx.fillStyle = `rgba(255,60,50,${0.12 + 0.3 * pulse})`; ctx.beginPath(); ctx.arc(X(116), Y(90), S(10), 0, TAU); ctx.fill(); }
+    if (f.visor) { ctx.fillStyle = `rgba(127,246,255,${0.1 + 0.25 * pulse})`; ctx.fillRect(X(70), Y(82), S(60), S(15)); }
+    if (f.lamp) { const r = S(22 + 4 * Math.sin(rt * 11) * Math.sin(rt * 7)), gl = ctx.createRadialGradient(X(100), Y(48), 0, X(100), Y(48), r); gl.addColorStop(0, 'rgba(255,250,210,.55)'); gl.addColorStop(1, 'rgba(255,250,210,0)'); ctx.fillStyle = gl; ctx.fillRect(X(100) - r, Y(48) - r, 2 * r, 2 * r); }
+    if (f.ear && pulse > 0.8) { ctx.fillStyle = 'rgba(60,240,255,.8)'; ctx.beginPath(); ctx.arc(X(138), Y(96), S(4.5), 0, TAU); ctx.fill(); }
+    ctx.globalCompositeOperation = 'source-over'; ctx.restore();
+    if (radio) { ctx.fillStyle = 'rgba(120,200,255,.08)'; for (let i = 0; i < s; i += 3) ctx.fillRect(x, y + i, s, 1); } // (scan lines: it's a call)
+    ctx.strokeStyle = (CAST[k] || CAST.you).col; ctx.lineWidth = 2; ctx.strokeRect(x + 1, y + 1, s - 2, s - 2);
+    return;
+  }
   ctx.save(); ctx.beginPath(); ctx.rect(x, y, s, s); ctx.clip();
   const bg = ctx.createLinearGradient(x, y, x, y + s); bg.addColorStop(0, radio ? '#16202c' : '#1d2a3a'); bg.addColorStop(1, '#0b1018'); ctx.fillStyle = bg; ctx.fillRect(x, y, s, s);
   ctx.translate(x + s / 2, y + s * 0.56); ctx.scale(s / 100, s / 100);
