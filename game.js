@@ -2768,7 +2768,7 @@ function moveCar(c, dt) {
 // the longer it has been since you last did (1 - e^(-t / 2 min): a fifth after 30 s, two fifths after a minute, two
 // thirds after two) and starts again from nothing once you have. (Not in the lessons, nor where X and T are blocked.)
 const TUN_TAU = 120;
-const tunChance = P => 1 - Math.exp(-Math.max(0, time - (P.tunT ?? time)) / TUN_TAU);
+const tunChance = P => 1 - Math.exp(-Math.max(0, time - (P.tunT ?? time)) * (1 + 0.6 * (P.sk ? P.sk.quant / 100 : 0)) / TUN_TAU); // (the quantum skill: sooner)
 const tunOpen = new Map(); // (is a tile out in the open, not in a closed courtyard? a flood fill that stops once it is big)
 function openGround(x, y) {
   const k0 = Math.floor(y / T) * MW + Math.floor(x / T); if (tunOpen.has(k0)) return tunOpen.get(k0);
@@ -2791,7 +2791,7 @@ function tryTunnel(o, vx, vy, r, P, car) {
   qburst(o.x, o.y, '#3cf0ff'); o.x = x; o.y = y; qburst(x, y, '#3cf0ff'); sfx.quantum();
   P.tunT = time;
   const t = `Quantum tunnelling: through the wall! (it had a ${Math.round(p * 100)}% chance; now it starts again from nothing)`;
-  if (P === player) { msg(t, 3.5); note('tunnel'); ach('tunnel'); } else asGuest(() => { msg(t, 3.5); note('tunnel'); ach('tunnel'); });
+  if (P === player) { msg(t, 3.5); note('tunnel'); ach('tunnel'); skGain('quant', 3); } else asGuest(() => { msg(t, 3.5); note('tunnel'); ach('tunnel'); });
   return p;
 }
 function findSealed(P0, min = 250, max = 1500, all = false) {
@@ -2884,7 +2884,8 @@ function explodeCar(c) {
   if (c.lastHit === 'player') {
     earn(c.type === 'police' || c.type === 'policeboat' ? 250 : 100);
     const heavy = c.type === 'tank' || c.type === 'apc' || c.type === 'dozer' || c.type === 'bureau';
-    addHeat(c.type === 'police' || c.type === 'policeboat' ? 1 : heavy ? 0.6 : 0.35, heavy);
+    if (c.type === 'police' || c.type === 'policeboat' || heat >= 1) addHeat(c.type === 'police' || c.type === 'policeboat' ? 1 : heavy ? 0.6 : 0.35, heavy); else witnessed(c, heavy ? 0.6 : 0.35, heavy);
+    if (!c.tram && !player.isGuest) post('wreck', pick([`Somebody just blew up a ${CT[c.type].label} in ${where(c.x, c.y)} 🔥🔥`, `A ${CT[c.type].label} just went up in flames in ${where(c.x, c.y)}. Again.`, `boom. ${where(c.x, c.y)}. that was a ${CT[c.type].label}`]), 2, 45);
     if (mission && mission.type === 'wreck') { mission.count++; if (mission.count >= mission.need) completeMission(); else msg(`${mission.need - mission.count} more to go.`, 2); }
   }
   if (mission && mission.type === 'steal' && mission.car === c) failMission('The car got torched.');
@@ -3306,6 +3307,7 @@ function updatePed(p, dt) {
   if (p.dead) { p.deadT += dt; return; }
   if (p.held) { p.moving = true; p.anim = (p.anim || 0) + dt * 20; return; } // (being dragged out of a car)
   if (p.vip) { p.moving = false; p.angle += Math.sin(time * 2) * dt; return; }
+  if (p.guard && heat < 1 && !(p.flee > 0)) { guardStep(p, dt); return; }
   if (p.monk && !(p.flee > 0)) { monkStep(p, dt); return; }
   if (p.dazzle > 0) { p.dazzle -= dt; p.moving = false; p.angle += Math.sin(time * 7 + p.x) * dt * 2; return; } // (blinded by the ultraviolet catastrophe)
   p.moving = true;
@@ -3491,19 +3493,7 @@ function killPed(p, src, burnt) {
   }
   if (p.target && mission && mission.type === 'hit') completeMission();
 }
-// a killing in the street: a cop who sees it puts a star on you there and then; a passer-by who sees it phones the police,
-// and a few seconds later (unless they're dead by then) that's a star too
-let caller = null; // { p, t }: the passer-by on the phone, and when the call gets through
-function witnessed(v) {
-  if (copSees(v.x, v.y)) { addHeat(heat < 1 ? Math.max(0.55, 1.05 - heat) : 0.55); return; }
-  addHeat(copNear(v.x, v.y, 600) ? 0.55 : 0.35);
-  if (heat >= 1 || caller || lab) return;
-  let w = null, wd = 320 * 320;
-  let monk = false; // (a monk who sees it keeps the vow of silence)
-  for (const p of peds) if (!p.dead && !p.cop && !p.held && p !== v) { const dd = d2(p.x, p.y, v.x, v.y); if (dd < wd && los(p.x, p.y, v.x, v.y)) { if (p.monk) monk = true; else { wd = dd; w = p; } } }
-  if (!w && monk) { msg('A monk saw it, and keeps the vow of silence.', 3); ach('monk'); }
-  if (w) { caller = { p: w, t: time + rand(4, 7) }; msg('Someone saw that and is calling the police.', 3); }
-}
+// (a killing in the street: who sees it, and who phones the police, is in witnessed, with the city's deeper parts)
 function scare(x, y, r) {
   for (const p of peds) if (!p.dead && !p.cop && d2(p.x, p.y, x, y) < r * r) { p.flee = rand(4, 7); p.fx = x; p.fy = y; }
 }
@@ -3519,12 +3509,12 @@ function copNear(x, y, r) {
   return false;
 }
 // does any cop currently have eyes on point (x, y)?
-function copSees(x, y) {
+function copSees(x, y, rmax = 1e9) { // (rmax: only an officer this close; the sweep, the drone, the Helicarrier and the helicopter's light see you anyway)
   if (player.car && player.car.lay === 1 && d2(player.car.x, player.car.y, x, y) < 40 * 40) return false; // (nobody sees you in a tunnel)
   const sk = wxSight();
-  for (const p of peds) if (p.cop && !p.dead && !(p.dazzle > 0)) { const dd = d2(p.x, p.y, x, y); if (dd < 70 * 70 || (dd < (260 * sk) ** 2 && los(p.x, p.y, x, y))) return true; }
+  for (const p of peds) if (p.cop && !p.dead && !(p.dazzle > 0)) { const dd = d2(p.x, p.y, x, y); if (dd < rmax * rmax && (dd < 70 * 70 || (dd < (260 * sk) ** 2 && los(p.x, p.y, x, y)))) return true; }
   if (HQ.sweep > 0 || (HQ.drone && HQ.drone.lock && !HQ.drone.fall) || (HQ.carrier && HQ.carrier.see) || HQ.heroes.some(h => h.see)) return true; // (the sweep, the Bureau's drone, the Helicarrier's light, the Collapser)
-  for (const c of cars) if ((c.type === 'police' || c.type === 'policeboat' || c.type === 'tank' || c.type === 'swat' || c.type === 'bureau' || c.type === 'apc' || c.type === 'dozer') && c.driver === 'police' && !(c.dazzle > 0)) { const dd = d2(c.x, c.y, x, y); if (dd < 70 * 70 || (dd < (300 * sk) ** 2 && los(c.x, c.y, x, y))) return true; }
+  for (const c of cars) if ((c.type === 'police' || c.type === 'policeboat' || c.type === 'tank' || c.type === 'swat' || c.type === 'bureau' || c.type === 'apc' || c.type === 'dozer') && c.driver === 'police' && !(c.dazzle > 0)) { const dd = d2(c.x, c.y, x, y); if (dd < rmax * rmax && (dd < 70 * 70 || (dd < (300 * sk) ** 2 && los(c.x, c.y, x, y)))) return true; }
   if (heli && !heli.dead && d2(heli.lx, heli.ly, x, y) < 120 * 120) return true; // the helicopter sees everything under its searchlight
   return false;
 }
@@ -3575,7 +3565,7 @@ function superpose() {
   if (!c) { msg('Superposition needs a car.', 1.5); return; }
   if (Q.psi <= 0) { msg('No ψ charges. Find a ψ pickup.', 2); return; }
   if (player.tow) dropTow('The tweezer can only follow one branch: it let go.');
-  Q.psi--; Q.supT = 10; Q.grace = 0.8; c.amp = 1; c.phase = 0; Q.branches = []; ach('superpose');
+  Q.psi--; Q.supT = 10; Q.grace = 0.8; c.amp = 1; c.phase = 0; Q.branches = []; ach('superpose'); skGain('quant', 1.5);
   for (let i = 0; i < 2; i++) {
     const g = { ghost: true, type: c.type, x: c.x, y: c.y, angle: c.angle, vx: c.vx, vy: c.vy, speed: c.speed, hp: 1e9, dead: false,
       color: c.color, amp: 1, phase: 0, tint: i ? '#4dd0e1' : '#b388ff', pref: i,
@@ -3680,7 +3670,7 @@ function swapWith(c) {
   // the police are left looking at the wrong place
   if (heat >= 1 && !copSees(player.x, player.y)) Object.assign(belief, { x: A.x, y: A.y, vx: A.vx, vy: A.vy, sig: 40, seen: false, seeT: 0.6 });
   labFlags.swaps = (labFlags.swaps || 0) + 1;
-  msg('Measured! You and your entangled twin swapped places.', 3); ach('swap');
+  msg('Measured! You and your entangled twin swapped places.', 3); ach('swap'); skGain('quant', 2);
   updateCamera(0, true);
 }
 function updateLink(dt) {
@@ -3705,7 +3695,12 @@ function updateLink(dt) {
 function updateBelief(dt) {
   if (heat < 1 || player.hidden) { belief.sig = 0; belief.seen = false; return; }
   belief.seeT -= dt;
-  if (belief.seeT <= 0) { belief.seeT = 0.2; belief.seen = !Q.branches && !player.cellar && copSees(player.x, player.y); }
+  if (belief.seeT <= 0) { // (they know you when they see you, if you look like what they were told, or they're close; once seen, they keep you in sight)
+    const was = belief.seen; belief.seeT = 0.2;
+    belief.seen = !Q.branches && !player.cellar && copSees(player.x, player.y) && (was || descMatch() || copSees(player.x, player.y, 60));
+    if (belief.seen && !was && DESC && !descMatch()) msg('They know you after all.', 2);
+    if (belief.seen) descSeen();
+  }
   const o = pp();
   if (!Number.isFinite(belief.x + belief.y + belief.vx + belief.vy)) Object.assign(belief, { x: o.x || 0, y: o.y || 0, vx: 0, vy: 0 }); // (never let a bad value spread)
   if (belief.seen) { belief.x = o.x; belief.y = o.y; belief.vx = o.vx || 0; belief.vy = o.vy || 0; belief.sig = 0; if (Q.decoy) { Q.decoy.decoy = false; Q.decoy = null; Q.decoyT = 0; } }
@@ -3738,15 +3733,16 @@ function fire() {
     player.punchAt = time; player.punchSide = p ? side * 2 : side; // (2: it landed)
     if (!p) { sfx.swish(); return; }
     sfx.thud();
+    if (p.guard && heat < 1 && Math.abs(wrapA(Math.atan2(player.y - p.y, player.x - p.x) - p.angle)) > 1.7) { Object.assign(p, { dead: true, deadT: 0, hp: 0, ko: true, guard: null }); msg('Out cold, without a sound.', 2); return; } // (a guard taken from behind)
     for (let j = 0; j < 6; j++) addPart(fx + Math.cos(player.angle) * 3, fy + Math.sin(player.angle) * 3, rand(-70, 70), rand(-70, 70), 0.25, 1.8, '#fff3b0');
     p.hp -= 12; p.x += Math.cos(player.angle) * 6; p.y += Math.sin(player.angle) * 6;
     if (p.hp <= 0) killPed(p, 'player'); else { p.flee = 5; p.fx = player.x; p.fy = player.y; if (p.cop) addHeat(0.5); }
     return;
   }
   const wd = WEAPONS[w];
-  player.shootCd = wd.rate;
-  player.weapons[w]--;
-  const a = player.angle + rand(-wd.spread, wd.spread);
+  player.shootCd = wd.rate * (1 - 0.2 * skF('shoot'));
+  player.weapons[w]--; if (!player.isGuest) skGain('shoot', 0.12);
+  const a = player.angle + rand(-wd.spread, wd.spread) * (1 - 0.5 * skF('shoot'));
   const mx = player.x + Math.cos(player.angle) * 11, my = player.y + Math.sin(player.angle) * 11;
   bullets.push({ x: mx, y: my, vx: Math.cos(a) * wd.spd, vy: Math.sin(a) * wd.spd, life: wd.life, dmg: wd.dmg, owner: 'player', rocket: !!wd.rocket });
   addPart(mx, my, 0, 0, 0.06, 5, '#fff2a8');
@@ -4105,7 +4101,7 @@ function killPlayer() {
   if (player.car) { const c = player.car; c.driver = null; player.x = c.x; player.y = c.y; player.car = null; }
   player.hp = 0; player.down = 4; player.downKind = 'wasted';
   const armed = owned().length > 0;
-  if (!lab) { player.lives--; player.weapons = {}; player.weapon = null; } // (the guns stay with the body, as when you are busted)
+  if (!lab) { player.lives--; player.weapons = {}; player.weapon = null; player.dirty = Math.floor((player.dirty || 0) / 2); } // (the guns stay with the body, as when you are busted)
   ach('wasted'); bigText('WASTED', '#e74c3c', 4, lab ? 'the lesson restarts' : [player.lives > 0 ? `${player.lives} ${player.lives === 1 ? 'life' : 'lives'} left` : '', armed ? 'weapons lost' : ''].filter(Boolean).join(' · '));
   addDecal({ k: 'blood', x: player.x, y: player.y, r: 12 });
   if (mission && !lab) failMission('You got wasted.');
@@ -4118,8 +4114,8 @@ function bustPlayer() {
   if (player.car) { player.car.driver = null; player.car = null; }
   player.down = 4; player.downKind = 'busted';
   const fine = Math.floor(player.cash * 0.1);
-  player.cash -= fine; player.weapons = {}; player.weapon = null;
-  bigText('BUSTED', '#3498db', 4, `Fine ${fmt(fine)} · weapons confiscated`); ach('busted');
+  player.cash -= fine; player.weapons = {}; player.weapon = null; const dirty = player.dirty || 0; player.dirty = 0;
+  bigText('BUSTED', '#3498db', 4, `Fine ${fmt(fine)} · weapons${dirty ? ' and dirty money' : ''} confiscated`); ach('busted');
   if (mission && !lab) failMission('You got busted.');
   sfx.bad();
 }
@@ -4140,7 +4136,7 @@ function respawn() {
   player.down = 0; player.hp = 100; player.bust = 0; player.car = null; player.fish = null; player.putOut = null; HQ = hqNew(); tankerCars = [];
   player.x = where.x; player.y = where.y; player.angle = faceOpen(where.x, where.y); player.lime = false; player.cellar = null;
   if (spil) { msg('Let out of Špilberk, the old "prison of nations", with a warning.', 4); ach('spilberk'); }
-  heat = 0; caller = null; player.mult = Math.max(1, player.mult - 1);
+  heat = 0; calls = []; player.mult = Math.max(1, player.mult - 1);
   if (player.lives <= 0) { if (player.isGuest) { player.lives = 5; player.cash = Math.floor(player.cash / 2); msg('Out of lives: half your cash for five more.', 4); } else { state = 'over'; saveBest(); clearSave(); } }
 }
 function earn(v) {
@@ -4172,7 +4168,7 @@ function updatePlayer(dt) {
   if (!!qpc !== !!player.qpcHint) { if (qpc) msg(`FIT BUT's quantum computer. ${touchOn() ? '⇄' : 'Enter'}: run Grover's search on it.`, 3); player.qpcHint = qpc; }
   const epr = !player.car && heat >= 8 ? eprPhones().findIndex(e => d2(e.x, e.y, player.x, player.y) < 30 * 30) : -1;
   if (epr !== player.eprHint) { if (epr >= 0) msg(`An entangled payphone. ${touchOn() ? '⇄' : 'Enter'}: a Bell measurement, and you teleport to its twin.`, 3); player.eprHint = epr; }
-  if (hit('Enter', 'KeyF', 'KeyE')) { if (garageEnter() || (!player.isGuest && campEnter())) return; const hz = !player.car && !player.isGuest ? eggHatchAt(player.x, player.y) : -1; if (hz >= 0) { enterCellar(hz); return; } if (!player.car && !player.isGuest && eggPostAt(player.x, player.y)) { eggPost(); return; } if (!player.car && !player.isGuest && bulbAt(player.x, player.y)) { bulbOpen(); return; } const fs = !player.car && fishSpotAt(player.x, player.y); if (qpc) { qcOpen(); return; } if (chs) { chshOpen(chs); return; } if (con) { aodOpen(); return; } if (epr >= 0) { startBell(epr); return; } if (fs) startFishing(fs); else enterExit(); }
+  if (hit('Enter', 'KeyF', 'KeyE')) { if (garageEnter() || bizEnter() || (!player.isGuest && campEnter())) return; const hz = !player.car && !player.isGuest ? eggHatchAt(player.x, player.y) : -1; if (hz >= 0) { enterCellar(hz); return; } if (!player.car && !player.isGuest && eggPostAt(player.x, player.y)) { eggPost(); return; } if (!player.car && !player.isGuest && bulbAt(player.x, player.y)) { bulbOpen(); return; } const fs = !player.car && fishSpotAt(player.x, player.y); if (qpc) { qcOpen(); return; } if (chs) { chshOpen(chs); return; } if (con) { aodOpen(); return; } if (epr >= 0) { startBell(epr); return; } if (fs) startFishing(fs); else enterExit(); }
   if (!player.car) { // walking up to a jetty or the AOD console: say what it is for
     const fs = fishSpotAt(player.x, player.y) || con;
     if (fs && fs !== player.fishHint) msg(fs === con ? `The AOD console: plan atom moves. ${touchOn() ? '⇄' : 'Enter'}: sit down.` : `A fishing jetty. ${touchOn() ? '⇄' : 'Enter'}: fish.`, 2.5);
@@ -4191,7 +4187,8 @@ function updatePlayer(dt) {
     const c = player.car, special = c.type === 'tank' || c.type === 'firetruck';
     // keyboard steering ramps in instead of snapping to full lock
     c.steerIn = (c.steerIn || 0) + ((keys.right - keys.left) - (c.steerIn || 0)) * Math.min(1, dt * 9);
-    applyControls(c, keys.up ? 1 : keys.down ? -1 : 0, c.steerIn, !special && !!keys.fire, dt);
+    applyControls(c, keys.up ? 1 + 0.25 * skF('drive') : keys.down ? -1 : 0, c.steerIn, !special && !!keys.fire, dt);
+    if (!player.isGuest && Math.abs(c.speed) > CT[c.type].max * 0.6 && !c.tram) skGain('drive', dt * 0.06);
     c.shootCd = (c.shootCd || 0) - dt;
     if (keys.fire && c.type === 'tank' && c.shootCd <= 0) { c.shootCd = 1.2; fireShell(c, c.angle, 'player'); if (copNear(c.x, c.y, 500)) addHeat(0.3); }
     if (keys.fire && c.type === 'firetruck') sprayWater(c, c.angle, dt);
@@ -4199,7 +4196,8 @@ function updatePlayer(dt) {
   } else {
     const px = player.x, py = player.y;
     player.angle += (keys.right - keys.left) * 4.2 * dt;
-    const mv = keys.up ? 100 : keys.down ? -45 : 0;
+    const mv = keys.up ? 100 * (1 + 0.2 * skF('stam')) : keys.down ? -45 : 0;
+    if (keys.up && !player.isGuest) skGain('stam', dt * 0.08);
     moveFree(player, Math.cos(player.angle) * mv, Math.sin(player.angle) * mv, dt, 4);
     if (mv) { // (pushing at a wall, or sliding along it: little headway, and the wall right ahead)
       const ux = Math.cos(player.angle) * Math.sign(mv), uy = Math.sin(player.angle) * Math.sign(mv);
@@ -4342,7 +4340,7 @@ function updateBullets(dt) {
         if (d2(b.x, b.y, hx, hy) < 24 * 24) {
           heli.hp -= b.rocket ? 200 : b.dmg; done = true;
           for (let q = 0; q < 4; q++) addPart(b.x, b.y, rand(-60, 60), rand(-60, 60), 0.25, 1.5, '#ffe08a', 0, true);
-          if (heli.hp <= 0) { heli.dead = true; heli.fall = 0; earn(800); addHeat(heli.army ? 0.6 : 1, heli.army); msg('You brought down the helicopter!', 3); if (onScreen(hx, hy)) sfx.boom(); }
+          if (heli.hp <= 0) { heli.dead = true; heli.fall = 0; earn(800); addHeat(heli.army ? 0.6 : 1, heli.army); msg('You brought down the helicopter!', 3); post('heli', `Did someone just shoot down a ${heli.army ? 'military' : 'police'} helicopter over ${where(hx, hy)}?!`, 6, 60); if (onScreen(hx, hy)) sfx.boom(); }
           if (!b.rocket) break;
         }
       }
@@ -4598,6 +4596,7 @@ function advanceSteal() {
 function missionLine() {
   if (!mission) return null;
   if (mission.type === 'camp') return campLine();
+  if (mission.type === 'heist') return { line: heistLine(mission), arc: HEIST_DEF[mission.h].name, timer: 0 };
   let line = '';
   switch (mission.type) {
     case 'deliver': line = mission.stage ? `Deliver the case · P(bomb) ${Math.round(mission.bomb * 100)}%` : 'Pick up the briefcase'; break;
@@ -4621,9 +4620,10 @@ function missionLine() {
 }
 function missionTarget() {
   if (NET.role === 'guest') return NET.mt ? { x: NET.mt[0], y: NET.mt[1] } : ringing;
-  if (!mission) return lab ? lab.target : eggTarget(true) || ringing || eggTarget();
+  if (!mission) return lab ? lab.target : WAYPT || eggTarget(true) || ringing || eggTarget();
   switch (mission.type) {
     case 'camp': return CHAP[mission.ch].goal(mission);
+    case 'heist': return heistTarget(mission);
     case 'deadline': return mission;
     case 'steal': return mission.stage === 0 ? mission.car : mission;
     case 'hit': return mission.ped;
@@ -4641,10 +4641,11 @@ function completeMission(factor = 1, title = 'JOB DONE') {
   if (!mission) return;
   const m = mission;
   if (m.council) factor *= 2 / 3; // (the Old Town Hall pays short, as it paid Pilgram)
-  const r = Math.round(m.reward * player.mult * factor);
+  const r = Math.round(m.reward * player.mult * factor * fameMul());
   earn(r);
   bigText(title, factor < 1 ? '#e67e22' : '#2ecc71', 2.5, `+${fmt(r)} · multiplier x${Math.min(9, player.mult + 1)}`);
   player.mult = Math.min(9, player.mult + 1); ach('job'); if (player.mult >= 9) ach('mult9');
+  if (m.type !== 'camp') post('job', pick(['Saw a courier tearing through town again. Who even are you?', 'Somebody in this city gets paid to do very weird jobs.', `${where(player.x, player.y)}: a car just did something I can't explain`]), 1, 90);
   if (m.council) eggPilgram();
   if (m.type === 'steal' && m.car) {
     const c = m.car;
@@ -4669,6 +4670,7 @@ function completeMission(factor = 1, title = 'JOB DONE') {
 }
 function cleanupMission(m) {
   if (m.type === 'camp') { CHAP[m.ch].end(m); return; }
+  if (m.type === 'heist') { heistCleanup(m); return; }
   if (m.type === 'steal' && m.car) m.car.mission = false;
   if (m.type === 'hit' && m.ped) m.ped.target = false;
   if (m.type === 'entangle') { m.a.mission = false; m.b.mission = false; }
@@ -4711,7 +4713,8 @@ function updateMissions(dt) {
     if (m.timer > 0) { m.timer -= dt; if (m.timer <= 0) { failMission('Out of time.'); return; } }
     if (player.down) return;
     const near = (o, r = 28) => d2(o.x, o.y, P0.x, P0.y) < r * r;
-    if (m.type === 'deliver') {
+    if (m.type === 'heist') heistTick(m, dt);
+    else if (m.type === 'deliver') {
       if (m.stage === 0 && near(m)) {
         const t = farTile(900, 2200);
         m.stage = 1; m.x = t.x; m.y = t.y; m.timer = 25 + Math.hypot(t.x - P0.x, t.y - P0.y) / 150;
@@ -6183,12 +6186,11 @@ function teleport(i) {
 function updateWanted(dt) {
   if (lab) return;
   const P0 = pp(), pc = player.car;
-  if (caller && time >= caller.t) { const c = caller; caller = null; if (!c.p.dead && !player.down && heat < 1) { addHeat(1.05 - heat); msg('A witness called the police.', 3); sfx.bad(); } }
   // outlast a level in plain sight and the next one comes
   if (heat >= 5 && heat < 10.99 && belief.seen && !player.down) heat = Math.min(10.99, heat + dt / 40);
   const stars = Math.floor(heat);
   if (stars !== HQ.lv) {
-    if (stars > HQ.lv && stars >= 6) { const L = WL[stars]; bigText(`${stars} STARS: ${L.name}`, L.col, 4, L.sub); sfx.bad(); ach('wl' + stars); }
+    if (stars > HQ.lv && stars >= 6) { const L = WL[stars]; bigText(`${stars} STARS: ${L.name}`, L.col, 4, L.sub); sfx.bad(); ach('wl' + stars); post('wl' + stars, `${L.name.toUpperCase()}?! ${stars} stars in ${where(P0.x, P0.y)}, everyone stay inside`, 5, 120); }
     if (stars >= 8 && HQ.lv < 8) note('teleport');
     HQ.lv = stars; HQ.low = HQ.plaza = HQ.hideT = 0; HQ.tun = []; HQ.tunIn = null;
   }
@@ -6898,8 +6900,9 @@ function updateWorld(dt) {
     updateMissions(dt);
     updateBelief(dt);
     updateWanted(dt);
+    updateDeep(dt);
     // the wanted level fades once the police have lost track of you
-    if (heat > 0 && time - lastCrime > 5 && !belief.seen && (belief.sig > 250 || heat < 1 || Q.decoyT > 0)) heat = Math.max(heat >= 7 ? Math.floor(heat) : 0, heat - dt * 0.12); // (from 7 up only the level's way out ends it)
+    if (heat > 0 && time - lastCrime > 5 && !belief.seen && (belief.sig > 250 || heat < 1 || Q.decoyT > 0)) heat = Math.max(heat >= 7 ? Math.floor(heat) : 0, heat - dt * 0.12 * (mission && mission.type === 'heist' && mission.plan.driver && mission.stage === 'escape' ? 2 : 1)); // (from 7 up only the level's way out ends it)
     updateLink(dt);
     const nm = placeName(player.x, player.y);
     if (nm !== curDistrict) { curDistrict = nm; msg(`— ${nm} —`, 2.5); }
@@ -9158,13 +9161,14 @@ function drawPed(p, isPlayer) {
   ctx.fillStyle = p.skin; ctx.beginPath(); ctx.arc(0.5, 0, 3, 0, TAU); ctx.fill();
   ctx.fillStyle = p.hair; ctx.beginPath(); ctx.arc(-0.5, 0, 3, Math.PI * 0.5, Math.PI * 1.5); ctx.fill();
   if (p.cop) { ctx.fillStyle = p.army ? '#3b4a1f' : p.swat ? '#121418' : '#0d1b4a'; ctx.beginPath(); ctx.arc(0, 0, p.swat ? 3.6 : 3.2, 0, TAU); ctx.fill(); }
-  if (caller && caller.p === p) { ctx.fillStyle = '#111'; ctx.fillRect(-1, 3, 4, 2); } // (the phone at their ear)
+  const calling = calls.length && isCalling(p);
+  if (calling) { ctx.fillStyle = '#111'; ctx.fillRect(-1, 3, 4, 2); } // (the phone at their ear)
   if (WX.k === 'rain' && WX.f > 0.35 && !isPlayer && !p.cop && !p.monk) { // (in the rain, an umbrella over most heads)
     if (p.umb === undefined) p.umb = Math.random() < 0.6 ? pick(UMBS) : 0;
     if (p.umb) { ctx.fillStyle = p.umb; ctx.beginPath(); ctx.arc(1, 0, 7.5, 0, TAU); ctx.fill(); ctx.strokeStyle = 'rgba(0,0,0,.25)'; ctx.lineWidth = 0.6; ctx.beginPath(); for (let k = 0; k < 8; k++) { ctx.moveTo(1, 0); ctx.lineTo(1 + Math.cos(k * Math.PI / 4) * 7.5, Math.sin(k * Math.PI / 4) * 7.5); } ctx.stroke(); }
   }
   ctx.restore();
-  if (caller && caller.p === p) { // and a ringing handset over their head
+  if (calling) { // and a ringing handset over their head
     ctx.globalAlpha = 0.6 + 0.4 * Math.sin(time * 9); ctx.fillStyle = '#fff'; ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'center';
     ctx.fillText('☎', p.x, p.y - 10); ctx.textAlign = 'left'; ctx.globalAlpha = 1;
   }
@@ -9483,6 +9487,7 @@ function drawWorld() {
   drawWantedGround(v);
   drawMarkers();
   drawCampGround();
+  drawBiz(); drawHeist(); drawAltChar();
   drawEggs(v, 0);
   for (const p of peds) if (p.dead && onScreen(p.x, p.y)) drawPed(p);
   for (const p of peds) if (!p.dead && onScreen(p.x, p.y)) drawPed(p);
@@ -9785,6 +9790,9 @@ function drawHUD() {
       ctx.beginPath(); ctx.moveTo(fx, fy - r); ctx.lineTo(fx + r, fy); ctx.lineTo(fx, fy + r); ctx.lineTo(fx - r, fy); ctx.closePath(); ctx.fill(); ctx.stroke();
     }
     if (CLUB) dot(CLUB.x, CLUB.y, '#ff4fa8', full ? 3.5 : 2.5);
+    if (!lab) for (const b of BIZ) dot(b.x, b.y, b.own ? '#7dff8a' : '#ffd54a', full ? 3 : 2.2); // (the businesses: yours in green)
+    if (PC.alt && !lab && !NET.role) dot(PC.alt.x, PC.alt.y, PC_COL[PC.alt.key], full ? 3.5 : 2.5); // (the other one of you)
+    if (!lab) HEIST_DEF.forEach((h, i) => { if (HEIST.list[i].scouted && h.geo) dot(h.geo.cx, h.geo.cy, '#ff6b6b', full ? 3.5 : 2.5); });
     if (full) { // names on the big map above their marks, or else below, right or left of them: wherever no other name is (else none)
       const mono = 'bold 11px ui-monospace, Menlo, Consolas, monospace';
       const boxes = MAP_LABELS.map(([nm, x, y, big]) => { ctx.font = big ? '15px Bungee, Impact, sans-serif' : mono; const w = ctx.measureText(nm).width; return [mx + x * ms - w / 2, my + y * ms - (big ? 15 : 11), mx + x * ms + w / 2, my + y * ms + 3]; });
@@ -9850,6 +9858,7 @@ function drawHUD() {
   drawPhasorPanel(by);
   drawBB();
   drawCampHUD();
+  drawDeepHUD();
   if (overlay) {
     // as big as fits between the minimap and its mirror on the right (on a narrow screen, across it all)
     const side = showMap === 1 ? 24 + MMV * (small ? 1.1 : 1.6) : 12, maxW = W - 2 * side >= W / 2 ? W - 2 * side : W - 24;
@@ -10280,11 +10289,14 @@ const HELP = [
   ['Space', 'shoot on foot · handbrake in a car'],
   ['Enter / F / E', 'get in or out of cars (occupied ones too) · a tram, at its front · a boat, from the bank · fish at a jetty · park a car in your garage, or take one out'],
   ['Q / Tab', 'switch weapon'],
+  ['B · C', 'your phone: the ψ-feed, heists, businesses, skills · switch between you and Bára (not while wanted or on a job)'],
   ['X', 'superposition: split your car into 3 branches'],
   ['V', 'slow motion + amplitude arrows (while superposed)'],
   ['T', 'entangle with a car nearby · T again: swap places with it'],
   ['G', 'optical tweezer: pick up the empty car behind yours · G again drops it'],
   ['Wanted', '★ tail you · ★★★ roadblocks · ★★★★ SWAT + helicopter · ★★★★★ tank'],
+  ['Witnesses', 'a crime nobody sees costs nothing; whoever sees it phones the police (☎: get to them first) with your car or your shirt. Change both (a garage has clothes) and they look past you'],
+  ['Heists', 'case a place, plan it on the phone (the way in, a crew who take a cut), pull it off: the take is dirty money, washed clean by the businesses you buy ($ on the map)'],
   ['Wanted 6–10', 'the Bureau · the army · the Observer · demolition · air assault'],
   ...(BRNO ? [['ψ', 'the story (inner Brno): eight chapters, each from its ψ on the map · in a scene Enter goes on, Esc skips']] : []),
   ['R · M', 'radio station · minimap, then the whole map'],
@@ -10382,10 +10394,19 @@ const ACH = {
   coop: ['Better Together', 'Played online co-op with a friend.'],
   tourist: ['Tourist', 'Played on both maps.'],
   day: ['Another Day', 'Saw the clock round to a new day.'],
+  // the deeper city
+  nowit: ['No Witnesses', 'Got to a witness before their call went through.'],
+  switch: ['Two of Us', 'Switched to Bára and back.'],
+  skill: ['Mastery', 'Took a skill to 100.'],
+  heist: ['Inside Job', 'Pulled off a heist.'],
+  heist3: ['Clean Sweep', 'Pulled off all three of a map\'s heists.'],
+  launder: ['Spin Cycle', 'Washed $50,000 of dirty money through your businesses.'],
+  tycoon: ['Tycoon', 'Owned every business on the map.'],
+  viral: ['Gone Viral', 'Reached 100 fame on the ψ-feed.'],
 };
 // from the easiest to the hardest: the order of the tiles, and the next to find is the first you haven't (that can be had
 // on this map: the third field, b or 5 Brno)
-const ACH_ORDER = ['superpose', 'wasted', 'copcar', 'busted', 'swap', 'job', 'drops', 'tunnel', 'day', 'tourist', 'spilberk', 'station', 'jakub', 'godel', 'jost', 'qclock', 'tram', 'army', 'tank', 'sail', 'cellars', 'formula', 'bren', 'garage', 'loos', 'joke', 'lab', 'atoms', 'quantumpc', 'bell', 'schrodinger', 'wl6', 'edison', 'kometa', 'cow', 'panda', 'sealion', 'jackal', 'justice', 'mach', 'mahen', 'onyx', 'marble', 'bells', 'duck', 'hantec', 'pilgram', 'coop', 'drone', 'wl7', 'qtunnel', 'train', 'hrabal', 'arc', 'camp1', 'ignis', 'uvcat', 'lucky', 'deadline', 'lowkey', 'ashore', 'wl8', 'camp2', 'teleport', 'mult9', 'monk', 'wl9', 'crowd', 'dragon', 'birk', 'conquer', 'camp3', 'wl10', 'notes', 'ground', 'carrier', 'squad', 'laude'];
+const ACH_ORDER = ['superpose', 'wasted', 'copcar', 'busted', 'swap', 'job', 'switch', 'nowit', 'drops', 'tunnel', 'day', 'tourist', 'spilberk', 'station', 'jakub', 'godel', 'jost', 'qclock', 'tram', 'army', 'tank', 'sail', 'cellars', 'formula', 'bren', 'garage', 'heist', 'loos', 'joke', 'lab', 'atoms', 'quantumpc', 'bell', 'schrodinger', 'wl6', 'edison', 'kometa', 'cow', 'panda', 'sealion', 'jackal', 'justice', 'mach', 'mahen', 'onyx', 'marble', 'bells', 'duck', 'hantec', 'pilgram', 'coop', 'drone', 'wl7', 'qtunnel', 'train', 'hrabal', 'arc', 'launder', 'camp1', 'ignis', 'uvcat', 'lucky', 'deadline', 'lowkey', 'ashore', 'wl8', 'camp2', 'teleport', 'mult9', 'heist3', 'monk', 'wl9', 'crowd', 'dragon', 'birk', 'tycoon', 'viral', 'conquer', 'camp3', 'wl10', 'notes', 'ground', 'carrier', 'squad', 'skill', 'laude'];
 const achHere = k => { const w = ACH[k][2]; return !w || (w === 'b' && BRNO) || (w === '5' && B5); };
 const ACH_GOT = (() => { try { const o = JSON.parse(localStorage.getItem('qta.ach') || '{}'); return o && typeof o === 'object' ? o : {}; } catch (e) { return {}; } })();
 const achToasts = [];
@@ -10399,6 +10420,7 @@ function achGrant(id) {
   ACH_GOT[id] = Date.now();
   try { localStorage.setItem('qta.ach', JSON.stringify(ACH_GOT)); } catch (e) { /* storage unavailable: it lasts this visit */ }
   achToasts.push({ id }); sfx.ach();
+  if (!DBG.used) post('ach' + id, `Word is ${PC.on === 'bara' ? 'Bára from FIT' : 'the courier'} ${ACH[id][1][0].toLowerCase() + ACH[id][1].slice(1).replace(/\.$/, '')} 👀`, 3, 0);
 }
 // (the tourist: which maps you have played on)
 function achMap() {
@@ -10815,6 +10837,12 @@ function garageEnter() {
   return true;
 }
 function garageClose() { GARU = null; state = 'play'; touchEl.style.visibility = ''; }
+// a change of clothes (kept at every garage): what a witness told the police no longer fits you on foot
+function garageClothes() {
+  if (heat >= 1 && belief.seen) { msg('Not with them watching you.', 2.5); return; }
+  const was = player.shirt; player.shirt = pick(SHIRTS.filter(c => c !== was)); player.pants = pick(['#1e2a3a', '#2b2b33', '#3b3326', '#1d3b2a', '#4a4a52']);
+  garageClose(); sfx.pickup(); msg(DESC && DESC.shirt === was ? `${an(colName(player.shirt))} shirt: you no longer look like the description.` : `A change of clothes: ${an(colName(player.shirt))} shirt.`, 3);
+}
 function garageTake(i) {
   const G = GARU, it = GAR[i]; if (!it) return;
   const g = G.g; let c = null;
@@ -10831,6 +10859,7 @@ function updateGarageUI() {
   else if (hit('ArrowDown', 'KeyS')) G.sel = Math.min(Math.max(0, n - 1), G.sel + 1);
   else if (typeof tp === 'string' && tp.startsWith('slot')) { const i = +tp.slice(4); if (i === G.sel) garageTake(i); else G.sel = i; }
   else if (hit('Enter', 'Space', 'NumpadEnter') || tp === 'take') garageTake(G.sel);
+  else if (hit('KeyC') || tp === 'clothes') garageClothes();
 }
 function drawGarageUI() {
   const G = GARU; if (!G) return;
@@ -10852,11 +10881,11 @@ function drawGarageUI() {
     txt(t.label + (it.orn ? ' (with ornament)' : ''), x0 + 104, y + 25, 14, '#fff', 'left', true);
     G.btn.push({ k: 'slot' + i, x: x0 + 16, y, w: pw - 32, h: rh - 6 });
   }
-  const by = y0 + ph - 52, bw = (pw - 48) / 2;
-  for (const [k, l, i] of [['take', tch ? 'TAKE IT OUT' : 'TAKE IT OUT · Enter', 0], ['leave', tch ? 'LEAVE' : 'LEAVE · Esc', 1]]) {
+  const by = y0 + ph - 52, bw = (pw - 64) / 3;
+  for (const [k, l, i] of [['take', tch ? 'TAKE IT OUT' : 'TAKE OUT · Enter', 0], ['clothes', tch ? 'CLOTHES' : 'CLOTHES · C', 1], ['leave', tch ? 'LEAVE' : 'LEAVE · Esc', 2]]) {
     const b = { k, x: x0 + 16 + i * (bw + 16), y: by, w: bw, h: 36 }; G.btn.push(b);
     ctx.fillStyle = k === 'take' && GAR.length ? '#0b4a66' : '#1b2430'; ctx.fillRect(b.x, b.y, b.w, b.h); ctx.strokeStyle = '#4fc3f7'; ctx.lineWidth = 1.5; ctx.strokeRect(b.x, b.y, b.w, b.h);
-    txt(l, b.x + b.w / 2, b.y + 23, 12, GAR.length || k === 'leave' ? '#fff' : '#667', 'center', true);
+    txt(l, b.x + b.w / 2, b.y + 23, Math.min(12, bw / 9), GAR.length || k !== 'take' ? '#fff' : '#667', 'center', true);
   }
   if (!GAR.length) txt('Drive a car in here and press Enter to keep it.', x0 + pw / 2, by - 12, 12, '#9ab', 'center');
 }
@@ -11208,7 +11237,7 @@ function eggBells(P0, you) {
   if (!you) return;
   const stars = Math.floor(heat);
   if (stars >= 1 && stars <= 5) {
-    heat = Math.max(0, heat - 2); if (heat < 1) { heat = 0; caller = null; }
+    heat = Math.max(0, heat - 2); if (heat < 1) { heat = 0; calls = []; }
     ach('bells'); bigText('NOON AT ELEVEN', '#ffd27a', 4.5, heat < 1 ? 'Petrov rings noon an hour early, as in 1645: the police lift the siege' : 'Petrov rings noon an hour early, as in 1645: the siege eases');
   } else if (stars >= 6) msg('Petrov rings noon at eleven, but the state isn\'t as easily fooled as the Swedes were in 1645.', 4);
   else msg('Petrov rings noon at eleven, as it has since the Swedes gave up their siege of Brno in 1645.', 4);
@@ -12401,7 +12430,7 @@ try {
 // ============================================================ game flow
 function resetWorld() {
   cars = []; peds = []; bullets = []; parts = []; decals = []; heli = null; drops = [];
-  seed = 4242; eggReset(); placeParked(); placePickups(); initTrams(); HQ = hqNew(); tankerCars = []; caller = null;
+  seed = 4242; eggReset(); placeParked(); placePickups(); initTrams(); HQ = hqNew(); tankerCars = []; calls = [];
 }
 let startSel = 0; // which of STARTS a new game begins in (chosen on the title screen)
 // the maps are generated when the page loads, so switching map reloads it (and remembers the choice)
@@ -12417,7 +12446,7 @@ function newGame() {
   Object.assign(Q, { psi: 1, ent: 2, link: null, linkT: 0, decoy: null, decoyT: 0, branches: null, note: null, slow: false, bb: null });
   lab = null; labCars = []; labFlags = {}; arcProg = DISTRICTS.map(() => 0); dayT = 17 / 24; aodPaid.clear(); aodSolved.clear(); dayN = 0; qcWins = 0; qcDay = -1; qcCool = 0; chshDay = -1;
   heat = 0; belief.sig = 0; mission = null; ringing = null; ringCd = 3; won = false; curDistrict = -1; msgs = []; overlay = null;
-  wxReset(); GAR.length = 0; campReset();
+  wxReset(); GAR.length = 0; campReset(); deepReset();
   updateCamera(0, true);
   fillSpots(true);
   for (let i = 0; i < 30; i++) manageSpawns(1);
@@ -12665,7 +12694,7 @@ function drawFace(k, x, y, s, radio) { // (x, y the box's top left, s its side)
 }
 // ---- the scenes: talk cards, the game paused (Enter for the next line, Esc skips the rest)
 let SCN = null;
-const MODAL = ['aod', 'qc', 'chsh', 'bulb', 'garage', 'scene'];
+const MODAL = ['aod', 'qc', 'chsh', 'bulb', 'garage', 'scene', 'phone'];
 function sceneOpen(title, lines, then) {
   SCN = { title, L: lines.map(l => typeof l === 'function' ? l() : l).filter(Boolean), i: 0, t: 0, then };
   if (!SCN.L.length) { const f = then; SCN = null; if (f) f(); return; }
@@ -13111,7 +13140,7 @@ function campTick(dt) {
   if (CAMP.told !== CAMP.ch) { CAMP.told = CAMP.ch; const c = CHAP[CAMP.ch].call; campSay(c[0], c[1], 8); msg(`ψ  The story: chapter ${CAMP.ch + 1}, ${CHAP[CAMP.ch].name}. Follow the ψ.`, 5); }
   const P0 = pp(), slow = !player.car || Math.abs(player.car.speed) < 60, here = !player.down && slow && d2(at.x, at.y, P0.x, P0.y) < (player.car ? 48 * 48 : 30 * 30);
   if (!here) { CAMP.hint = ''; return; }
-  const no = mission ? 'Finish the job you are on first: then the story.' : heat >= 1 ? 'Not with the police after you: lose them first, then the story.' : CHAP[CAMP.ch].when && CHAP[CAMP.ch].when();
+  const no = mission ? 'Finish the job you are on first: then the story.' : PC.on !== 'you' ? 'This is your story, not Bára\'s: switch back to yourself (C) first.' : heat >= 1 ? 'Not with the police after you: lose them first, then the story.' : CHAP[CAMP.ch].when && CHAP[CAMP.ch].when();
   if (no) { if (CAMP.hint !== no) msg(no, 4); CAMP.hint = no; return; }
   campStart(CAMP.ch);
 }
@@ -13127,7 +13156,7 @@ function campDone() {
   const C = CHAP[m.ch]; m.won = true;
   earn(C.pay); sfx.good();
   if (!overlay || overlay.t < 1) bigText('CHAPTER COMPLETE', '#b388ff', 3, `${C.name} · +${fmt(C.pay)}`);
-  cleanupMission(m); mission = null; ringCd = 12; heat = 0; caller = null; CAMP.radio = [];
+  cleanupMission(m); mission = null; ringCd = 12; heat = 0; calls = []; CAMP.radio = [];
   CAMP.ch++; CAMP.at = campNow() + 1; CAMP.told = -1; CAMP.hint = '';
   const next = CHAP[CAMP.ch];
   if (!next || next.act !== C.act) ach('camp' + C.act);
@@ -13178,6 +13207,611 @@ function drawCampHUD() {
   ctx.fillStyle = '#fff'; ctx.font = 'bold 15px serif'; ctx.textAlign = 'center'; ctx.fillText('ψ', ax, ay + 5);
   txt(d / PXM > 950 ? `${(d / PXM / 1000).toFixed(1)} km` : `${Math.round(d / PXM / 10) * 10} m`, ax, ay + 30, 10, '#d9c8ff', 'center');
 }
+// ============================================================ the city, deeper: witnesses, skills, the phone and its
+// ψ-feed, businesses and dirty money, Bára as a second character you can switch to, and heists you plan
+
+// ---- witnesses. Out of a cop's sight a crime reaches the police only if a passer-by sees it and phones them (or a cop
+// near enough hears it). The call takes a few seconds, fewer the more famous you are, and you can get to the caller first.
+// What the caller tells them is what you looked like: your car's make and colour or, on foot, your shirt. Until the police
+// have eyes on you again they go by that: in another car, or on foot in another shirt, they see you only close up.
+// (From six stars up the state knows exactly who you are.)
+let calls = []; // { p, t, at, amt, desc, x, y }
+let DESC = null; // { car: { type, color } | null, shirt: colour | null }: what the police are looking for
+const descNow = () => { const c = player.car; return c ? { car: { type: c.type, color: c.color }, shirt: null } : { car: null, shirt: player.shirt }; };
+function descSeen() { // (they have eyes on you: whatever you look like now, they know)
+  const c = player.car; DESC = DESC || { car: null, shirt: null };
+  if (c) DESC.car = { type: c.type, color: c.color }; else DESC.shirt = player.shirt;
+}
+function descMatch() {
+  if (!DESC || heat >= 6) return true;
+  const c = player.car;
+  return c ? !!DESC.car && DESC.car.type === c.type && DESC.car.color === c.color : !!DESC.shirt && DESC.shirt === player.shirt;
+}
+// a colour's name, near enough for a witness
+function colName(col) {
+  const m = /^#([0-9a-f]{6})$/i.exec(col || ''); if (!m) return 'odd-coloured';
+  const n = parseInt(m[1], 16), r = (n >> 16) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, s = mx - mn;
+  if (s < 0.12) return l < 0.22 ? 'black' : l > 0.8 ? 'white' : l > 0.55 ? 'silver' : 'grey';
+  let h = mx === r ? ((g - b) / s) % 6 : mx === g ? (b - r) / s + 2 : (r - g) / s + 4; h = (h * 60 + 360) % 360;
+  if (l < 0.3 && (h < 45 || h > 330)) return 'dark red';
+  return h < 15 ? 'red' : h < 40 ? 'orange' : h < 65 ? 'yellow' : h < 160 ? 'green' : h < 195 ? 'teal' : h < 250 ? 'blue' : h < 290 ? 'purple' : h < 330 ? 'pink' : 'red';
+}
+const an = w => (/^[aeiou]/i.test(w) ? 'an ' : 'a ') + w;
+const descText = d => !d ? '' : d.car ? an(`${colName(d.car.color)} ${CT[d.car.type] ? CT[d.car.type].label : 'car'}`) : d.shirt ? `someone in ${an(colName(d.shirt))} shirt` : 'you';
+// a crime at (x, y): v is the victim, or just the spot; amt is what it adds to the wanted level
+function witnessed(v, amt = 0.55, big = false) {
+  if (lab) { addHeat(amt, big); return; }
+  if (copSees(v.x, v.y)) { addHeat(heat < 1 ? Math.max(amt, 1.05 - heat) : amt, big); if (!player.isGuest) descSeen(); return; }
+  if (heat >= 1) { addHeat(amt * 0.65, big); return; } // (already wanted: it all adds up, as ever)
+  if (copNear(v.x, v.y, 600)) { addHeat(amt * 0.5, big); return; } // (an officer round the corner heard it)
+  if (calls.length >= 3) return;
+  let w = null, wd = 320 * 320, monk = false; // (a monk who sees it keeps the vow of silence)
+  for (const p of peds) if (!p.dead && !p.cop && !p.held && !p.vip && p !== v && !calls.some(c => c.p === p)) { const dd = d2(p.x, p.y, v.x, v.y); if (dd < wd && los(p.x, p.y, v.x, v.y)) { if (p.monk) monk = true; else { wd = dd; w = p; } } }
+  if (!w) {
+    if (monk) { msg('A monk saw it, and keeps the vow of silence.', 3); ach('monk'); }
+    else if (!calls.length && !player.isGuest && (FEED.quietT || 0) < time) { FEED.quietT = time + 60; msg('Nobody saw that.', 2); }
+    return;
+  }
+  const at = time, wait = rand(4, 7) * (1 - FEED.fame / 250);
+  calls.push({ p: w, t: at + wait, at, amt, big, desc: descNow(), x: v.x, y: v.y });
+  if (calls.length === 1) msg(`Someone saw that and is phoning the police (☎). Get to them first${player.car ? ', or get away' : ''}.`, 3.5);
+}
+function updateCalls(dt) {
+  if (heat < 1) DESC = null;
+  if (!calls.length) return;
+  const P = pp();
+  for (const c of calls) {
+    if (c.p.dead || !peds.includes(c.p)) { c.gone = true; continue; }
+    if (!player.down && d2(c.p.x, c.p.y, P.x, P.y) < (player.car ? 30 * 30 : 20 * 20)) { // (got to them first)
+      c.gone = true; c.p.flee = 6; c.p.fx = P.x; c.p.fy = P.y;
+      msg(player.car ? 'You cut them off: they drop the phone and run.' : 'You snatch the phone out of their hand: the call is cut.', 3); ach('nowit'); sfx.clink(); continue;
+    }
+    if (time < c.t) continue;
+    c.gone = true;
+    if (player.down || heat >= 1) continue;
+    addHeat(Math.max(c.amt, 1.05 - heat), c.big); DESC = c.desc;
+    Object.assign(belief, { x: c.x, y: c.y, vx: 0, vy: 0, sig: Math.min(500, 40 + (time - c.at) * 35) }); // (they come to where it happened)
+    msg(`A witness called the police: they're looking for ${descText(DESC)}.`, 4.5); sfx.bad();
+    for (const o of calls) o.gone = true; // (the rest got the engaged tone)
+  }
+  calls = calls.filter(c => !c.gone);
+}
+const isCalling = p => calls.some(c => c.p === p);
+
+// ---- skills: driving, shooting, stamina and the quantum knack, each 0 to 100, grow the more you use them (each character
+// has their own). Driving: quicker off the line. Shooting: steadier aim and faster fire. Stamina: faster on foot. Quantum:
+// the chance of tunnelling builds up sooner.
+const SKN = { drive: 'Driving', shoot: 'Shooting', stam: 'Stamina', quant: 'Quantum' };
+const SKD = { drive: 'quicker off the line', shoot: 'steadier aim, faster fire', stam: 'faster on foot', quant: 'you tunnel through walls sooner' };
+const skOf = (P = player) => P.sk || (P.sk = { drive: 10, shoot: 10, stam: 10, quant: 10 });
+const skF = (k, P = player) => skOf(P)[k] / 100;
+function skGain(k, v) {
+  if (lab || player.hidden || state === 'title') return;
+  const s = skOf(), b = Math.floor(s[k] / 20);
+  s[k] = Math.min(100, s[k] + v);
+  if (Math.floor(s[k] / 20) > b && !player.isGuest) { msg(`${SKN[k]} skill ${Math.floor(s[k] / 20) * 20}: ${SKD[k]}.`, 3.5); sfx.pickup(); if (s[k] >= 100) ach('skill'); }
+}
+
+// ---- the ψ-feed: what the city posts about you. Fame (0 to 100) comes with it: jobs pay more (up to half as much again),
+// but witnesses phone sooner, and while the police are looking for you, fans who spot you post where you are (unless you
+// no longer look like the description). It fades by itself, a point every minute or so.
+const FEED = { fame: 0, posts: [], cd: {}, toast: null, chaseT: 0, leakT: 8, quietT: 0 };
+const HANDLES = B5 ? ['@hantec_jarda', '@brnenska_teta', '@kometa_ultras', '@fit_student', '@zelnak_daily', '@salina_spotter', '@petrov_bells', '@luzanky_runner', '@sprajt_z_kulturaku', '@sedmicka_tram']
+  : ['@qc_daily', '@uncertain_news', '@heisenberg_fan', '@neon_nights', '@dock_watch', '@beach_cam', '@collapsed_wave', '@born_ruler'];
+const fameMul = () => 1 + FEED.fame / 200;
+const where = (x, y) => placeName(x, y);
+function post(kind, text, fame, cd = 30) {
+  if (lab || player.isGuest || NET.role === 'guest' || state === 'title') return;
+  if ((FEED.cd[kind] ?? -99) > time) return;
+  FEED.cd[kind] = time + cd;
+  const p = { who: pick(HANDLES), text, views: Math.round((300 + FEED.fame * 400) * (1 + fame) * rand(0.6, 1.6)), d: dayN, h: +(dayT * 24).toFixed(2) };
+  FEED.posts.unshift(p); if (FEED.posts.length > 24) FEED.posts.pop();
+  const was = FEED.fame; FEED.fame = Math.min(100, FEED.fame + fame);
+  FEED.toast = { p, t: 5 };
+  const lv = f => f >= 75 ? 3 : f >= 50 ? 2 : f >= 25 ? 1 : 0;
+  if (lv(FEED.fame) > lv(was)) msg(['', 'You\'re getting known on the ψ-feed: jobs pay more, and people recognise you.', 'You\'re famous: witnesses phone faster, and fans post where you are.', 'Everybody in town knows your face.'][lv(FEED.fame)], 4.5);
+  if (FEED.fame >= 100) ach('viral');
+}
+const views = n => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1000 ? Math.round(n / 1000) + 'k' : String(n);
+function updateFeed(dt) {
+  FEED.fame = Math.max(0, FEED.fame - dt / 55);
+  if (FEED.toast && (FEED.toast.t -= dt) <= 0) FEED.toast = null;
+  if (player.hidden || lab) return;
+  const P = pp();
+  // a chase the whole town can watch
+  if (heat >= 3 && belief.seen) { if ((FEED.chaseT += dt) > 25) { FEED.chaseT = 0; post('chase', pick([`Police chase right now in ${where(P.x, P.y)}!! 🚓🚓🚓`, `Sirens everywhere in ${where(P.x, P.y)}, someone's running from the cops`, `${Math.floor(heat)} stars?? in ${where(P.x, P.y)}?? live 🔴`]), 4, 90); } }
+  else FEED.chaseT = Math.max(0, FEED.chaseT - dt);
+  // fans who spot you while the police are looking for you
+  if (heat >= 1 && heat < 6 && !belief.seen && FEED.fame >= 25 && descMatch() && (FEED.leakT -= dt * FEED.fame / 50) <= 0) {
+    FEED.leakT = rand(7, 12);
+    const fan = peds.find(p => !p.dead && !p.cop && d2(p.x, p.y, P.x, P.y) < 150 * 150 && los(p.x, p.y, P.x, P.y));
+    if (fan) {
+      Object.assign(belief, { x: P.x + rand(-50, 50), y: P.y + rand(-50, 50), vx: 0, vy: 0, sig: Math.min(belief.sig, 90) });
+      post('leak', `omg I just saw THE courier in ${where(P.x, P.y)} 😱📸`, 1, 10);
+      msg('A fan posted a photo of you: the police know roughly where you are. (Change your car or clothes.)', 3.5);
+    }
+  }
+}
+
+// ---- businesses: buy one (clean cash only) and it makes money every hour, into its till: collect it there. Each also
+// washes dirty money (a heist's take) into clean, its share an hour, less a sixth for the trouble. Dirty money is no use until
+// then: it doesn't count toward conquering the city, the police take all of it if you're busted, and half goes if you're wasted.
+const BIZ_KIND = {
+  kebab: { price: 8000, inc: 120, wash: 400 }, wash: { price: 20000, inc: 200, wash: 1500 }, laundry: { price: 15000, inc: 150, wash: 900 },
+  bar: { price: 30000, inc: 450, wash: 700 }, lab: { price: 60000, inc: 1100, wash: 400 },
+};
+const BIZ = (() => {
+  const L = B5 ? [['kebab', 'Kebab u Zelňáku', 'Staré Město', 6, 9], ['wash', 'Myčka Trnitá', 'Trnitá', 10, -6], ['laundry', 'Prádelna Královo Pole', 'Královo Pole', -8, 8], ['bar', 'Bar Hantec', 'Veveří', 9, 7], ['lab', 'Qubitárna s.r.o.', 'Ponava', -7, -8]]
+    .map(([k, nm, pl, dx, dy]) => { const [x, y] = placeAt(pl); return [k, nm, x + dx, y + dy]; })
+    : [['kebab', 'Kebab Shack', 48, 34], ['wash', 'Sparkle Car Wash', 70, 25], ['laundry', 'Spin Cycle Laundromat', 28, 64], ['bar', 'The Collapsed Wave', 150, 71], ['lab', 'Qubit Startup Inc.', 171, 186]];
+  const out = [], avoid = [...SPRAYS, ...BOOTHS, ...HOSPITALS, ...GARAGES];
+  for (const [k, name, tx, ty] of L) {
+    if (!(tx > 4 && ty > 4 && tx < MW - 4 && ty < MH - 4)) continue;
+    let best = null;
+    for (let r = 0; r < 40 && !best; r++) for (let dy = -r; dy <= r && !best; dy++) for (let dx = -r; dx <= r && !best; dx++) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+      const i = tx + dx, j = ty + dy, t = tile(i, j); if (t !== WALK && t !== PLAZA) continue;
+      const x = (i + 0.5) * T, y = (j + 0.5) * T; if (circleSolid(x, y, 10) || [...avoid, ...out].some(o => d2(o.x, o.y, x, y) < 110 * 110)) continue;
+      let road = false; for (let v = -3; v <= 3 && !road; v++) for (let u = -3; u <= 3 && !road; u++) if (tile(i + u, j + v) === ROAD) road = true;
+      if (road) best = { x, y };
+    }
+    if (best) out.push({ k, name, ...BIZ_KIND[k], x: best.x, y: best.y, own: false, till: 0, ask: 0 });
+  }
+  return out;
+})();
+let bizT = 0, bizHint = null, WASHED = 0;
+const bizNear = (x, y, r = 30) => BIZ.find(b => d2(b.x, b.y, x, y) < r * r);
+function updateBiz(dt) {
+  if ((bizT += dt) >= DAY_LEN / 24) { // (on the hour)
+    bizT -= DAY_LEN / 24;
+    for (const b of BIZ) if (b.own) b.till = Math.min(b.till + b.inc, b.inc * 24 + b.wash * 6);
+    const own = BIZ.filter(b => b.own);
+    for (const b of own) { const take = Math.min(player.dirty || 0, b.wash); if (take <= 0) break; player.dirty -= take; b.till += Math.round(take * 5 / 6); WASHED += take; }
+    if (WASHED >= 50000) ach('launder');
+  }
+  if (state !== 'play' || player.hidden || player.isGuest || NET.role === 'guest') return;
+  const P = pp(), b = bizNear(P.x, P.y, 60);
+  if (b && b !== bizHint) msg(b.own ? `${b.name}: yours. ${touchOn() ? '⇄' : 'Enter'} empties the till (${fmt(b.till)}).` : `${b.name}: for sale, ${fmt(b.price)}. ${touchOn() ? '⇄' : 'Enter'} to buy it.`, 3.5);
+  bizHint = b || null;
+}
+function bizEnter() {
+  if (player.hidden || player.down || lab) return false;
+  const P = pp(), b = bizNear(P.x, P.y, player.car ? 40 : 28); if (!b) return false;
+  if (player.car && Math.abs(player.car.speed) > 40) return false;
+  if (player.isGuest || NET.role === 'guest') { msg('The businesses are the host\'s.', 2.5); return true; }
+  if (b.own) {
+    if (b.till < 1) { msg(`${b.name}: the till is empty. Come back in an hour or two.`, 2.5); return true; }
+    const v = Math.floor(b.till); b.till = 0; earn(v); sfx.clink(); msg(`${b.name}: ${fmt(v)} from the till.`, 3); return true;
+  }
+  if (player.cash < b.price) { msg(`${b.name} costs ${fmt(b.price)}, and you have ${fmt(player.cash)} clean${player.dirty ? ` (dirty money won't do)` : ''}.`, 3.5); return true; }
+  if (b.ask < time) { b.ask = time + 5; msg(`${b.name}: ${fmt(b.price)}. About ${fmt(b.inc)} an hour, and it washes ${fmt(b.wash)} of dirty money an hour. ${touchOn() ? '⇄' : 'Enter'} again to buy.`, 5); return true; }
+  player.cash -= b.price; b.own = true; b.ask = 0; b.till = 0; sfx.good();
+  bigText('BOUGHT', '#7dff8a', 2.5, `${b.name} · ${fmt(b.price)}`); post('biz', `New owner at ${b.name} in ${where(b.x, b.y)}. Wonder where the money came from 🤔`, 2, 0);
+  if (BIZ.every(o => o.own)) ach('tycoon');
+  return true;
+}
+function drawBiz() {
+  for (const b of BIZ) {
+    if (!onScreen(b.x, b.y, 60)) continue;
+    const c = b.own ? '#7dff8a' : '#ffd54a';
+    ctx.fillStyle = b.own ? 'rgba(125,255,138,.2)' : 'rgba(255,213,74,.2)'; ctx.beginPath(); ctx.arc(b.x, b.y, 15, 0, TAU); ctx.fill();
+    ctx.strokeStyle = c; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(b.x, b.y, 12, 0, TAU); ctx.stroke();
+    ctx.fillStyle = c; ctx.font = 'bold 13px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('$', b.x, b.y + 5);
+    ctx.font = 'bold 8px sans-serif'; ctx.fillStyle = '#fff'; ctx.fillText(b.name.toUpperCase(), b.x, b.y + 25);
+    ctx.fillStyle = c; ctx.fillText(b.own ? (b.till >= 1 ? `TILL ${fmt(b.till)}` : 'YOURS') : `FOR SALE ${fmt(b.price)}`, b.x, b.y + 34); ctx.textAlign = 'left';
+  }
+}
+
+// ---- two of you: yourself and Bára (FIT BUT's PhD student, from the story), each with their own cash, dirty money, guns,
+// skills and place in the city. C switches between you: the other one stays where you left them. Not while you're
+// wanted or on a job (a heist with Bára on the cameras excepted), and not in co-op (your friend is the other one there).
+const PC = { on: 'you', alt: null, been: false };
+const PC_KEYS = ['x', 'y', 'angle', 'hp', 'cash', 'dirty', 'weapons', 'weapon', 'shirt', 'skin', 'hair', 'pants', 'sk', 'tunT'];
+const PC_NAME = { you: 'You', bara: 'Bára' }, PC_COL = { you: '#ff9a3c', bara: '#4aa8ff' };
+function pcInit() {
+  const at = B5 && EA && EA.fitDoor ? EA.fitDoor : STARTS[(startSel + 1) % STARTS.length].p; // (in Brno a street from FIT: not on the story's marker)
+  const t = tileCenter(findTileNear(Math.floor(at.x / T) + (B5 ? 14 : 0), Math.floor(at.y / T) + (B5 ? 9 : 0), WALK));
+  PC.on = 'you'; PC.been = false;
+  PC.alt = { key: 'bara', x: t.x, y: t.y, angle: faceOpen(t.x, t.y), hp: 100, cash: 1500, dirty: 0, weapons: {}, weapon: null,
+    shirt: '#1f6fd1', skin: '#f1c27d', hair: '#5a3a22', pants: '#2b2b33', sk: { drive: 20, shoot: 5, stam: 25, quant: 60 }, tunT: time };
+  player.sk = { drive: 30, shoot: 20, stam: 20, quant: 10 }; player.dirty = 0;
+}
+const heistSwitch = () => mission && mission.type === 'heist' && mission.stage === 'go' && mission.plan.hacker === 2;
+function switchChar() {
+  if (state !== 'play' || lab || player.hidden || !PC.alt) return;
+  const no = NET.role ? 'Not in co-op: your friend is the other one here.' : player.down ? '' : heat >= 1 ? 'Not with the police after you: lose them first.'
+    : mission && !heistSwitch() ? 'Not in the middle of a job.' : Q.branches ? 'Not while you\'re superposed.' : player.fish || player.tow || player.cellar || player.jack ? 'Not right now.'
+    : player.car && (player.car.tram || CT[player.car.type].boat || player.car.mission) ? 'Get out first.' : null;
+  if (no !== null) { if (no) msg(no, 2.5); return; }
+  if (player.car) { const c = player.car, s = sideSpot(c) || c; c.driver = null; c.parked = true; c.speed = 0; c.vx = c.vy = 0; player.car = null; player.x = s.x; player.y = s.y; }
+  const me = { key: PC.on }; for (const k of PC_KEYS) me[k] = player[k];
+  const to = PC.alt; for (const k of PC_KEYS) if (to[k] !== undefined) player[k] = to[k];
+  PC.alt = me; PC.on = to.key;
+  Q.link = null; Q.decoy = null; Q.decoyT = 0; calls = []; DESC = null; player.moving = false; player.bust = 0;
+  updateCamera(0, true); fillSpots(true); for (let i = 0; i < 12; i++) manageSpawns(1);
+  bigText(PC_NAME[PC.on].toUpperCase(), PC_COL[PC.on], 2, PC.on === 'bara' ? `${fmt(player.cash)}${player.dirty ? ` · ${fmt(player.dirty)} dirty` : ''} · C switches back` : `${fmt(player.cash)} · back to yourself`);
+  sfx.swap();
+  if (PC.on === 'bara') PC.been = true; else if (PC.been) ach('switch');
+}
+function drawAltChar() {
+  const a = PC.alt; if (!a || lab || NET.role || (mission && mission.type === 'camp') || !onScreen(a.x, a.y)) return;
+  drawPed({ x: a.x, y: a.y, angle: a.angle + Math.sin(time * 0.7) * 0.4, shirt: a.shirt, skin: a.skin, hair: a.hair, pants: a.pants, moving: false, anim: 0 }, false);
+  ctx.fillStyle = PC_COL[a.key]; ctx.font = 'bold 8px sans-serif'; ctx.textAlign = 'center'; ctx.fillText(PC_NAME[a.key] === 'You' ? 'YOU' : PC_NAME[a.key], a.x, a.y - 10); ctx.textAlign = 'left';
+}
+
+// ---- heists: three big jobs a map, each on a real building. Case the place first (stay near it a few seconds), then plan
+// it on your phone: the way in (quietly, by the back door past the cameras and the guards, or loud, through the front),
+// and a crew who each take a cut: a driver (a getaway car round the corner, and the police lose you sooner), a hacker (the
+// cameras off and the vault opened faster: Vlasta for a cut, or Bára for nothing, but then you switch to her and open the
+// junction box yourself), a gunman (no guards, and a smaller police response). The take is dirty money.
+const HEIST_DEF = (B5 ? [
+  ['ČSOB', 'The ČSOB vault', 60000, 'the bank\'s vault'],
+  ['Uměleckoprůmyslové muzeum', 'The museum\'s gold', 45000, 'the Museum of Applied Arts\' gold collection'],
+  ['Grandhotel Brno', 'The Grandhotel safe', 35000, 'a diamond dealer\'s safe at the Grandhotel'],
+] : [
+  ['Heisenberg Tower', 'The Heisenberg Tower vault', 60000, 'the vault under Heisenberg Tower'],
+  ['Museum of Uncertain History', 'The museum job', 45000, 'the museum\'s crown jewels (probably)'],
+  ['Superposition Mall', 'The jeweller at the mall', 35000, 'the jeweller\'s strongroom at Superposition Mall'],
+]).map(([site, name, loot, what]) => ({ site: siteRect(site), name, loot, what })).filter(h => h.site);
+const HEIST = { list: HEIST_DEF.map(() => ({ scouted: false, done: -9, n: 0 })), plan: { quiet: true, driver: false, hacker: 0, gunman: false } };
+const CREW = { driver: ['Mirek', 0.12], hacker: ['Vlasta', 0.15], gunman: ['Igor', 0.12] };
+const heistCut = pl => (pl.driver ? CREW.driver[1] : 0) + (pl.hacker === 1 ? CREW.hacker[1] : 0) + (pl.gunman ? CREW.gunman[1] : 0);
+// the building's doors (front: the side nearest a street), the cameras round the back door, the guards, the junction
+// box, where the getaway car waits
+function heistGeo(h) {
+  if (h.geo) return h.geo;
+  const s = h.site, cx = (s.x0 + s.x1 + 1) / 2, cy = (s.y0 + s.y1 + 1) / 2, inS = (i, j) => i >= s.x0 && i <= s.x1 && j >= s.y0 && j <= s.y1;
+  const spot = (tx, ty, R = 7) => { // the nearest open spot outside the building
+    for (let r = 0; r <= R; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+      const i = Math.round(tx) + dx, j = Math.round(ty) + dy, t = tile(i, j);
+      if (inS(i, j) || !(t === WALK || t === PLAZA || t === ROAD || t === GRASS)) continue;
+      const x = (i + 0.5) * T, y = (j + 0.5) * T; if (!circleSolid(x, y, 7)) return { x, y, road: t === ROAD };
+    }
+    return null;
+  };
+  const roadsNear = p => { let n = 0; const i0 = Math.floor(p.x / T), j0 = Math.floor(p.y / T); for (let v = -3; v <= 3; v++) for (let u = -3; u <= 3; u++) if (tile(i0 + u, j0 + v) === ROAD) n++; return n; };
+  const sides = [[cx, s.y0 - 1.5, 0, -1], [cx, s.y1 + 1.5, 0, 1], [s.x0 - 1.5, cy, -1, 0], [s.x1 + 1.5, cy, 1, 0]].map(([x, y, nx, ny]) => ({ p: spot(x, y), nx, ny })).filter(o => o.p);
+  if (sides.length < 2) return null;
+  sides.sort((a, b) => roadsNear(b.p) - roadsNear(a.p));
+  const front = sides[0], back = sides.find(o => o.nx === -front.nx && o.ny === -front.ny) || sides[sides.length - 1];
+  const fd = front.p, bd = back.p, tx = -back.ny, ty = back.nx; // (along the back wall)
+  const cams = [];
+  for (const [k, out] of [[-4, 2], [4, 2], [0, 5]]) { const p = spot(bd.x / T - 0.5 + tx * k + back.nx * out, bd.y / T - 0.5 + ty * k + back.ny * out, 3); if (p) cams.push({ x: p.x, y: p.y, a: Math.atan2(bd.y - p.y, bd.x - p.x), ph: rand(TAU), see: 0 }); }
+  { const p = spot(fd.x / T - 0.5 + front.nx * 4, fd.y / T - 0.5 + front.ny * 4, 3); if (p) cams.push({ x: p.x, y: p.y, a: Math.atan2(fd.y - p.y, fd.x - p.x), ph: rand(TAU), see: 0 }); }
+  const posts = [];
+  { const a = spot(bd.x / T - 0.5 + tx * 3 + back.nx, bd.y / T - 0.5 + ty * 3 + back.ny, 3), b = spot(bd.x / T - 0.5 - tx * 3 + back.nx, bd.y / T - 0.5 - ty * 3 + back.ny, 3); if (a && b) posts.push({ a, b, face: Math.atan2(back.ny, back.nx) }); }
+  { const a = spot(fd.x / T - 0.5 + front.nx * 1.5, fd.y / T - 0.5 + front.ny * 1.5, 3); if (a) posts.push({ a, b: a, face: Math.atan2(front.ny, front.nx) }); }
+  // the junction box: out of every camera's reach and off the guards' beat, so that Bára can get to it
+  const clearOf = p => cams.every(c => Math.hypot(p.x - c.x, p.y - c.y) > 175) && posts.every(o => Math.hypot(p.x - o.a.x, p.y - o.a.y) > 140 && Math.hypot(p.x - o.b.x, p.y - o.b.y) > 140);
+  let box = null; for (let k = 0; k < 80 && !box; k++) { const an = rand(TAU), r = rand(7, 13); const p = spot(bd.x / T + Math.cos(an) * r, bd.y / T + Math.sin(an) * r, 3); if (p && !p.road && clearOf(p)) box = p; }
+  const lp = nearestLanePt(bd.x + back.nx * 120, bd.y + back.ny * 120, null, 400);
+  return (h.geo = { cx: cx * T, cy: cy * T, front: fd, back: bd, cams, posts, box: box || spot(bd.x / T + 6, bd.y / T, 6), get: lp ? { x: lp.x, y: lp.y, h: lp.h } : null });
+}
+function heistScout(i) {
+  const h = HEIST_DEF[i], g = heistGeo(h); if (!g) { msg('No way to case that place, sorry.', 3); return; }
+  mission = { type: 'heist', h: i, stage: 'scout', x: g.cx, y: g.cy, reward: 0, timer: 0, arc: null, scoutT: 0, plan: { ...HEIST.plan } };
+  ringing = null; msg(`Case ${h.name.replace(/^The /, 'the ')}: go and look the place over (marked). Stay close for a few seconds; a slow car will do.`, 5); sfx.pickup();
+}
+function heistStart(i) {
+  const h = HEIST_DEF[i], g = heistGeo(h), pl = { ...HEIST.plan };
+  if (!g) return 'No way into that place, sorry.';
+  if (mission) return 'Finish the job you\'re on first.';
+  if (heat >= 1) return 'Not with the police after you.';
+  if (HEIST.list[i].done > dayN - 2) return 'They doubled the security after the last time: give it a couple of days.';
+  if (pl.hacker === 2 && PC.on !== 'you') return 'Bára is on the cameras in this plan: you lead it, so switch to yourself first (C).';
+  if (pl.hacker === 2 && NET.role) return 'Bára can\'t help in co-op: take Vlasta, or nobody.';
+  { const P = pp(); if (Math.hypot(P.x - g.cx, P.y - g.cy) < 350) return 'Too close: the guards would see the crew getting ready. Start it from a street or two away.'; }
+  for (const c of g.cams) { c.dead = false; c.see = 0; }
+  mission = { type: 'heist', h: i, stage: 'go', plan: pl, x: (pl.quiet ? g.back : g.front).x, y: (pl.quiet ? g.back : g.front).y, reward: 0, timer: 0, arc: null,
+    alarm: false, hacked: pl.hacker === 1, hackT: 0, crack: 0, need: pl.quiet ? 16 : 10, guards: [], car: null, silent: 0 };
+  ringing = null;
+  if (pl.hacker === 2) { const b = g.box; Object.assign(PC.alt, { x: b.x + 14, y: b.y, angle: Math.PI }); }
+  msg(pl.quiet ? `${h.name}: in by the back door, quietly. ${pl.hacker === 2 ? 'Bára is waiting by the junction box: switch to her (C) and get the cameras off first.' : pl.hacker ? 'Vlasta has the cameras off.' : 'Mind the cameras (or shoot them out from outside their view) and the guards (from behind, a punch knocks one out).'}`
+    : `${h.name}: through the front door, loud. Get in, crack it, get out.`, 6);
+  sfx.pickup(); return null;
+}
+function heistAlarm(m, why) {
+  if (m.alarm) return;
+  m.alarm = true; heat = Math.max(heat, m.plan.gunman ? 2.2 : 3.2); addHeat(0, true); revealPlayer(); belief.seen = true; descSeen();
+  msg(`${why} The alarm is ringing!`, 3.5); sfx.siren();
+}
+function heistTick(m, dt) {
+  const h = HEIST_DEF[m.h], g = heistGeo(h), P = pp(), dc = Math.hypot(P.x - g.cx, P.y - g.cy);
+  if (m.stage === 'scout') {
+    const close = dc < 200 || [g.front, g.back].some(d => d2(d.x, d.y, P.x, P.y) < 150 * 150);
+    if (close && (!player.car || Math.abs(player.car.speed) < 90)) m.scoutT += dt;
+    if (m.scoutT >= 5) {
+      HEIST.list[m.h].scouted = true; mission = null; ringCd = 8; sfx.good();
+      bigText('CASED', '#ffd54a', 2.5, `${h.name} · plan it on your phone (${touchOn() ? '📱' : 'B'})`);
+      msg(`Two doors, ${g.cams.length} cameras, ${g.posts.length} guards. Plan it on your phone (${touchOn() ? '📱' : 'B'}).`, 5);
+    }
+    return;
+  }
+  const pl = m.plan, door = pl.quiet ? g.back : g.front;
+  // the crew in place once you're near: the guards (unless Igor saw to them) and Mirek's getaway car
+  if (m.placed && !m.alarm && m.stage === 'go' && m.guards.length && m.guards.every(p => !peds.includes(p))) { m.placed = false; m.guards = []; }
+  if (dc < 900 && !m.placed) {
+    m.placed = true;
+    if (!pl.gunman) for (const po of g.posts) { const p = makePed(po.a.x, po.a.y, { cop: true }); Object.assign(p, { guard: po, gto: 1, shirt: '#3a3f47', hp: 60 }); m.guards.push(p); }
+    else msg('Igor has seen to the guards.', 3);
+    m.grace = time + 2; // (just come on shift: they look about them first)
+    if (pl.driver && g.get && !m.car) { const c = makeCar('sports', g.get.x, g.get.y, g.get.h, null); Object.assign(c, { mission: true, parked: true, color: '#20262e', hp: 380, getaway: true }); m.car = c; msg('Mirek\'s getaway car is waiting round the corner (marked).', 3.5); }
+  }
+  if (m.stage === 'go') {
+    if (heat >= 1 && !m.alarm) heistAlarm(m, 'They know.');
+    // Bára at the junction box
+    if (pl.hacker === 2 && !m.hacked && PC.on === 'bara' && !player.car && d2(g.box.x, g.box.y, P.x, P.y) < 22 * 22) {
+      m.hackT += dt * (1 + skF('quant'));
+      if (m.hackT >= 3) { m.hacked = true; sfx.good(); msg('Cameras down. Switch back to yourself (C) and go in.', 4); }
+    }
+    for (const c of g.cams) if (!c.dead) for (const b of bullets) if (b.owner === 'player' && d2(b.x, b.y, c.x, c.y) < 11 * 11) { // (shot out)
+      c.dead = true; b.life = 0; for (let k = 0; k < 8; k++) addPart(c.x, c.y, rand(-60, 60), rand(-60, 60), 0.3, 1.6, '#ffe08a'); msg('Camera down.', 1.5); break;
+    }
+    if (!m.hacked && !m.alarm) for (const c of g.cams) { // the cameras sweep to and fro
+      if (c.dead) continue;
+      const a = c.a + Math.sin(time * TAU / 7 + c.ph) * 0.55, d = Math.hypot(P.x - c.x, P.y - c.y);
+      const sees = d < 150 && Math.abs(wrapA(Math.atan2(P.y - c.y, P.x - c.x) - a)) < 0.42 && los(c.x, c.y, P.x, P.y) && !player.down;
+      c.see = sees ? c.see + dt : Math.max(0, c.see - dt);
+      if (c.see > 0.6) { heistAlarm(m, 'A camera caught you.'); break; }
+    }
+    if (!m.alarm && time > (m.grace || 0)) for (const p of m.guards) {
+      if (p.dead || !peds.includes(p)) continue;
+      const d = Math.hypot(P.x - p.x, P.y - p.y);
+      if (d < 100 && Math.abs(wrapA(Math.atan2(P.y - p.y, P.x - p.x) - p.angle)) < 0.75 && los(p.x, p.y, P.x, P.y)) { heistAlarm(m, 'A guard spotted you.'); break; }
+    }
+    if (!pl.quiet && !m.alarm && d2(g.front.x, g.front.y, P.x, P.y) < 90 * 90) heistAlarm(m, 'You storm the front door.');
+    if (PC.on === 'you' || !(pl.hacker === 2)) {
+      if (!player.car && d2(door.x, door.y, P.x, P.y) < 24 * 24) {
+        const was = m.crack; m.crack += dt * (m.hacked ? 1.5 : 1) * (PC.on === 'bara' ? 1.3 : 1);
+        if (was === 0) msg(pl.quiet ? 'Working the lock and the vault: stay put.' : 'Drilling the vault: hold them off.', 3);
+        if (m.crack >= m.need) {
+          m.stage = 'escape'; m.loot = Math.round(h.loot * (m.alarm ? 0.85 : 1)); sfx.good();
+          if (!pl.quiet || m.alarm) { heat = Math.max(heat, pl.gunman ? 3.2 : 4.2); addHeat(0, true); revealPlayer(); }
+          else m.silent = time + 25;
+          msg(`You have ${h.what}. Now get away${m.alarm || !pl.quiet ? ', and lose the police' : ' before the silent alarm goes'}.`, 4.5);
+          if (m.car) msg('Mirek\'s car is waiting (marked).', 3);
+        }
+      }
+    }
+    return;
+  }
+  // the escape: far enough away, and nobody after you
+  if (m.silent && time >= m.silent) {
+    m.silent = 0;
+    if (dc < 900) { heat = Math.max(heat, 2.2); addHeat(0); Object.assign(belief, { x: g.cx, y: g.cy, vx: 0, vy: 0, sig: 250 }); msg('The silent alarm went: the police are on their way to the building.', 3.5); }
+  }
+  if (m.car && !m.car.dead && player.car === m.car && !m.inCar) { m.inCar = true; msg('Mirek floors it out of there: the police will lose you sooner.', 3); }
+  if (dc > 700 && heat < 1 && !m.silent) heistDone(m);
+}
+function heistDone(m) {
+  const h = HEIST_DEF[m.h], H = HEIST.list[m.h], take = Math.round(m.loot * (1 - heistCut(m.plan)));
+  player.dirty = (player.dirty || 0) + take; H.done = dayN; H.n++;
+  heistCleanup(m); mission = null; ringCd = 10; sfx.good();
+  bigText('HEIST DONE', '#2ecc71', 4, `+${fmt(take)} dirty money · wash it through a business`);
+  post('heist', m.alarm ? `They robbed ${h.what} in ${where(m.x, m.y)}!! and got away?!` : `${h.what[0].toUpperCase() + h.what.slice(1)} is empty and nobody saw a thing. Police baffled 🤷`, 12, 0);
+  ach('heist'); if (HEIST.list.every(o => o.n > 0)) ach('heist3');
+}
+function heistCleanup(m) {
+  for (const p of m.guards || []) p.guard = null;
+  if (m.car) m.car.mission = false;
+}
+function guardStep(p, dt) { // a guard walks his beat between two points, or stands at the door
+  const po = p.guard, to = p.gto ? po.b : po.a, d = Math.hypot(to.x - p.x, to.y - p.y);
+  if (d < 4) { p.gto ^= 1; p.wait = rand(3, 5); }
+  if ((p.wait -= dt) > 0 || po.a === po.b) { p.moving = false; p.angle = po.face + Math.sin(time * 0.6 + p.x) * 0.6; return; } // (looking out, away from the wall)
+  const a = Math.atan2(to.y - p.y, to.x - p.x); p.angle = a; p.moving = true; p.anim += dt * 9;
+  moveFree(p, Math.cos(a) * 26, Math.sin(a) * 26, dt, 4);
+}
+function heistLine(m) {
+  const h = HEIST_DEF[m.h];
+  if (m.stage === 'scout') return `Case ${h.name.replace(/^The /, 'the ')}${m.scoutT > 0 ? ` · ${Math.min(100, Math.round(m.scoutT / 5 * 100))}%` : ''}`;
+  if (m.stage === 'escape') return m.silent ? 'Get away before the silent alarm goes' : heat >= 1 ? 'Lose the police' : 'Get well away from the building';
+  if (m.plan.hacker === 2 && !m.hacked) return PC.on === 'bara' ? 'Bára: the junction box, to cut the cameras' : 'Switch to Bára (C): she cuts the cameras';
+  return m.crack > 0 ? `${m.plan.quiet ? 'Cracking' : 'Drilling'} the vault · ${Math.min(99, Math.floor(m.crack / m.need * 100))}%` : m.plan.quiet ? 'In by the back door, unseen' : 'In through the front door';
+}
+function heistTarget(m) {
+  const g = heistGeo(HEIST_DEF[m.h]);
+  if (m.stage === 'scout') return { x: g.cx, y: g.cy };
+  if (m.stage === 'escape') return m.car && !m.car.dead && player.car !== m.car ? m.car : null;
+  if (m.plan.hacker === 2 && !m.hacked && PC.on === 'bara') return g.box;
+  return m;
+}
+function drawHeist() {
+  const m = mission; if (!m || m.type !== 'heist') return;
+  const g = heistGeo(HEIST_DEF[m.h]); if (!g) return;
+  if (m.stage === 'go') {
+    if (!m.hacked) for (const c of g.cams) {
+      if (!onScreen(c.x, c.y, 160)) continue;
+      if (c.dead) { ctx.fillStyle = '#444'; ctx.fillRect(c.x - 4, c.y - 3, 9, 6); continue; }
+      const a = c.a + Math.sin(time * TAU / 7 + c.ph) * 0.55;
+      ctx.fillStyle = m.alarm ? 'rgba(255,60,60,.12)' : c.see > 0 ? 'rgba(255,70,70,.34)' : 'rgba(255,220,90,.22)';
+      ctx.beginPath(); ctx.moveTo(c.x, c.y); ctx.arc(c.x, c.y, 150, a - 0.42, a + 0.42); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = c.see > 0 ? 'rgba(255,90,90,.8)' : 'rgba(255,225,110,.55)'; ctx.lineWidth = 1.2; ctx.stroke();
+      ctx.save(); ctx.translate(c.x, c.y); ctx.rotate(a); ctx.fillStyle = '#2a2f37'; ctx.fillRect(-4, -3, 9, 6); ctx.fillStyle = c.see > 0 ? '#ff4040' : '#9ad'; ctx.fillRect(4, -1.5, 2, 3); ctx.restore();
+    } else for (const c of g.cams) if (onScreen(c.x, c.y)) { ctx.fillStyle = '#555'; ctx.fillRect(c.x - 4, c.y - 3, 9, 6); }
+    if (m.plan.hacker === 2 && !m.hacked && onScreen(g.box.x, g.box.y)) {
+      ctx.fillStyle = '#3d4450'; ctx.fillRect(g.box.x - 6, g.box.y - 8, 12, 16); ctx.strokeStyle = '#4aa8ff'; ctx.lineWidth = 1.5; ctx.strokeRect(g.box.x - 6, g.box.y - 8, 12, 16);
+      ctx.fillStyle = '#ffd54a'; ctx.font = 'bold 10px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('⚡', g.box.x, g.box.y + 4); ctx.textAlign = 'left';
+      if (m.hackT > 0) ring(g.box.x, g.box.y, 18, m.hackT / 3, '#4aa8ff');
+    }
+    const d = m.plan.quiet ? g.back : g.front;
+    if (m.crack > 0) ring(d.x, d.y, 20, m.crack / m.need, '#7dff8a');
+  }
+  if (m.car && !m.car.dead && player.car !== m.car && onScreen(m.car.x, m.car.y)) { ctx.strokeStyle = '#7dff8a'; ctx.lineWidth = 2; ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.arc(m.car.x, m.car.y, 22, 0, TAU); ctx.stroke(); ctx.setLineDash([]); }
+}
+function ring(x, y, r, f, col) {
+  ctx.strokeStyle = 'rgba(0,0,0,.5)'; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.stroke();
+  ctx.strokeStyle = col; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x, y, r, -Math.PI / 2, -Math.PI / 2 + TAU * clamp(f, 0, 1)); ctx.stroke();
+}
+
+// ---- the phone (B): the ψ-feed, the heists, your businesses, your skills. The game waits while it's out.
+const PH_TABS = ['FEED', 'HEISTS', 'BUSINESS', 'SKILLS'];
+let PH = null, WAYPT = null;
+function phoneOpen() {
+  if (state !== 'play' || lab || player.hidden || player.down) return;
+  if (player.isGuest || NET.role === 'guest') { msg('The phone is the host\'s.', 2); return; }
+  PH = { tab: 0, sel: 0, plan: -1, btn: [], scroll: 0 }; state = 'phone'; touchEl.style.visibility = 'hidden'; sfx.pickup();
+}
+function phoneClose() { PH = null; state = 'play'; touchEl.style.visibility = ''; }
+function phoneRows() {
+  if (PH.tab === 1) {
+    if (PH.plan >= 0) return ['quiet', 'driver', 'hacker', 'gunman', 'start', 'back'];
+    return HEIST_DEF.map((_, i) => 'h' + i);
+  }
+  if (PH.tab === 2) return BIZ.map((_, i) => 'b' + i);
+  return [];
+}
+function phoneAct(k) {
+  const pl = HEIST.plan;
+  if (k === 'quiet') pl.quiet = !pl.quiet;
+  else if (k === 'driver') pl.driver = !pl.driver;
+  else if (k === 'gunman') pl.gunman = !pl.gunman;
+  else if (k === 'hacker') pl.hacker = (pl.hacker + 1) % (NET.role ? 2 : 3);
+  else if (k === 'back') { PH.sel = PH.plan; PH.plan = -1; }
+  else if (k === 'start') { const no = heistStart(PH.plan); if (no) msg(no, 3.5); phoneClose(); }
+  else if (k[0] === 'h') {
+    const i = +k.slice(1);
+    if (!HEIST.list[i].scouted) { if (mission) msg('Finish the job you\'re on first.', 3); else heistScout(i); phoneClose(); }
+    else { PH.plan = i; PH.sel = 0; }
+  } else if (k[0] === 'b') { const b = BIZ[+k.slice(1)]; WAYPT = { x: b.x, y: b.y }; msg(`${b.name}: marked on your map.`, 2.5); phoneClose(); }
+}
+function updatePhone() {
+  const tp = hit('Tap') && tapAt ? (PH.btn.find(b => tapAt.x > b.x && tapAt.x < b.x + b.w && tapAt.y > b.y && tapAt.y < b.y + b.h) || { k: 'out' }).k : null;
+  if (hit('Escape', 'KeyB') || tp === 'out' || tp === 'close') { phoneClose(); return; }
+  const rows = phoneRows();
+  if (tp && tp.startsWith('tab')) { PH.tab = +tp.slice(3); PH.sel = 0; PH.plan = -1; PH.scroll = 0; return; }
+  if (hit('ArrowRight', 'KeyD', 'Tab')) { PH.tab = (PH.tab + 1) % PH_TABS.length; PH.sel = 0; PH.plan = -1; PH.scroll = 0; return; }
+  if (hit('ArrowLeft', 'KeyA')) { PH.tab = (PH.tab + PH_TABS.length - 1) % PH_TABS.length; PH.sel = 0; PH.plan = -1; PH.scroll = 0; return; }
+  if (hit('ArrowUp', 'KeyW')) { if (rows.length) PH.sel = Math.max(0, PH.sel - 1); else PH.scroll = Math.max(0, PH.scroll - 1); }
+  if (hit('ArrowDown', 'KeyS')) { if (rows.length) PH.sel = Math.min(rows.length - 1, PH.sel + 1); else PH.scroll = Math.min(Math.max(0, FEED.posts.length - 3), PH.scroll + 1); }
+  if (tp && tp.startsWith('row')) { const i = +tp.slice(3); if (i === PH.sel || touchOn()) { PH.sel = i; phoneAct(rows[i]); } else PH.sel = i; return; }
+  if (hit('Enter', 'Space', 'NumpadEnter') && rows[PH.sel]) phoneAct(rows[PH.sel]);
+}
+function drawPhone() {
+  if (!PH) return;
+  const pw = Math.min(W - 16, 400), ph = Math.min(H - 16, 620), x0 = (W - pw) / 2, y0 = (H - ph) / 2, tch = touchOn();
+  ctx.fillStyle = 'rgba(4,6,10,.75)'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#0d1117'; rrect(x0, y0, pw, ph, 22); ctx.strokeStyle = '#3a4250'; ctx.lineWidth = 3; ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x0, y0, pw, ph, 22) : ctx.rect(x0, y0, pw, ph); ctx.stroke();
+  PH.btn = [{ k: 'phone', x: x0, y: y0, w: pw, h: ph }];
+  const who = PC_NAME[PC.on] === 'You' ? 'YOUR PHONE' : 'BÁRA\'S PHONE';
+  txt(who, x0 + 18, y0 + 28, 13, PC_COL[PC.on]); txt(hhmm(dayT * 24), x0 + pw - 18, y0 + 28, 13, '#9ab', 'right');
+  const cb = { k: 'close', x: x0 + pw / 2 - 30, y: y0 + 10, w: 60, h: 24 }; PH.btn.push(cb); txt(tch ? '✕' : 'B / Esc', x0 + pw / 2, y0 + 27, 11, '#678', 'center');
+  const tw = (pw - 24) / PH_TABS.length;
+  PH_TABS.forEach((t, i) => {
+    const b = { k: 'tab' + i, x: x0 + 12 + i * tw, y: y0 + 40, w: tw - 4, h: 30 }; PH.btn.push(b);
+    ctx.fillStyle = i === PH.tab ? '#1d3346' : '#151b24'; ctx.fillRect(b.x, b.y, b.w, b.h);
+    txt(t, b.x + b.w / 2, b.y + 20, Math.min(12, tw / 7.5), i === PH.tab ? '#7dffd8' : '#8a96a6', 'center');
+  });
+  if (!tch) txt('← → tabs · ↑ ↓ · Enter', x0 + pw / 2, y0 + ph - 12, 10, '#556', 'center');
+  const cx = x0 + 18, cw = pw - 36; let y = y0 + 92;
+  ctx.save(); ctx.beginPath(); ctx.rect(x0 + 6, y0 + 76, pw - 12, ph - 100); ctx.clip();
+  const rowBox = (i, h) => { const sel = i === PH.sel; ctx.fillStyle = sel ? '#1d3346' : '#141a22'; ctx.fillRect(cx - 6, y - 4, cw + 12, h); if (sel) { ctx.strokeStyle = '#7dffd8'; ctx.lineWidth = 1.5; ctx.strokeRect(cx - 6, y - 4, cw + 12, h); } PH.btn.push({ k: 'row' + i, x: cx - 6, y: y - 4, w: cw + 12, h }); };
+  const wrap = (s, size, col, maxL = 9) => { for (const l of wrapLines(s, cw, `bold ${size}px ui-monospace, Menlo, Consolas, monospace`).slice(0, maxL)) { txt(l, cx, y + size, size, col); y += size + 4; } };
+  if (PH.tab === 0) { // the feed
+    txt(`FAME ${Math.round(FEED.fame)}`, cx, y + 12, 14, '#ff8ad8'); ctx.fillStyle = '#222a35'; ctx.fillRect(cx + 110, y + 2, cw - 110, 10); ctx.fillStyle = '#ff8ad8'; ctx.fillRect(cx + 110, y + 2, (cw - 110) * FEED.fame / 100, 10);
+    y += 22; wrap(FEED.fame >= 25 ? `Jobs pay ${Math.round((fameMul() - 1) * 100)}% more. Witnesses phone sooner${FEED.fame >= 25 ? ', and fans post where you are when the police are looking (unless you no longer look like the description)' : ''}.` : 'Nobody knows you yet. Stunts, chases, heists and the like get posted: fame makes jobs pay more, and makes you easier to spot.', 11, '#9ab', 4);
+    y += 8;
+    if (!FEED.posts.length) txt('No posts about you yet.', cx, y + 14, 12, '#667');
+    for (const p of FEED.posts.slice(PH.scroll)) {
+      if (y > y0 + ph - 40) break;
+      txt(`${p.who}`, cx, y + 12, 12, '#7fc8ff'); txt(`${views(p.views)} views · ${hhmm(p.h)}`, cx + cw, y + 12, 10, '#667', 'right'); y += 18;
+      wrap(p.text, 12, '#e8e8e8', 4); y += 8;
+    }
+  } else if (PH.tab === 1 && PH.plan < 0) { // the heists
+    wrap('Case a place first, then plan it here. The take is dirty money: wash it through a business.', 11, '#9ab', 3); y += 6;
+    HEIST_DEF.forEach((h, i) => {
+      const H = HEIST.list[i], cool = H.done > dayN - 2, st = !H.scouted ? 'not cased · Enter: go and case it' : cool ? 'security doubled · wait a day or two' : 'cased · Enter: plan it';
+      rowBox(i, 54); txt(h.name, cx, y + 14, 14, '#fff'); txt(`${fmt(h.loot)}`, cx + cw, y + 14, 13, '#ffd54a', 'right');
+      txt(st, cx, y + 34, 11, H.scouted ? (cool ? '#e6a04a' : '#7dff8a') : '#9ab'); if (H.n) txt(`done ×${H.n}`, cx + cw, y + 34, 10, '#667', 'right'); y += 60;
+    });
+  } else if (PH.tab === 1) { // a plan
+    const h = HEIST_DEF[PH.plan], pl = HEIST.plan, cut = heistCut(pl);
+    txt(h.name.toUpperCase(), cx, y + 12, 14, '#ffd54a'); y += 20; wrap(`The target: ${h.what}. ${fmt(h.loot)} if nobody raises the alarm.`, 11, '#9ab', 3); y += 4;
+    const rows = [['APPROACH', pl.quiet ? 'Quiet: the back door' : 'Loud: the front door', pl.quiet ? 'past the cameras and the guards; the silent alarm goes later' : 'the alarm at once; the vault opens faster'],
+      ['DRIVER', pl.driver ? `${CREW.driver[0]} · ${CREW.driver[1] * 100}%` : 'nobody', 'a getaway car round the corner; the police lose you sooner'],
+      ['HACKER', pl.hacker === 1 ? `${CREW.hacker[0]} · ${CREW.hacker[1] * 100}%` : pl.hacker === 2 ? 'Bára · free' : 'nobody', pl.hacker === 2 ? 'you switch to her (C) and cut the cameras yourself' : 'the cameras off, the vault opened faster'],
+      ['GUNMAN', pl.gunman ? `${CREW.gunman[0]} · ${CREW.gunman[1] * 100}%` : 'nobody', 'no guards, and a smaller police response']];
+    rows.forEach(([a, b, c], i) => {
+      const L = wrapLines(c, cw, 'bold 10px ui-monospace, Menlo, Consolas, monospace').slice(0, 2), rh = 36 + L.length * 13;
+      rowBox(i, rh); txt(a, cx, y + 12, 11, '#8a96a6'); txt(b, cx + cw, y + 12, 13, '#fff', 'right'); L.forEach((l, k) => txt(l, cx, y + 30 + k * 13, 10, '#7a8696')); y += rh + 6;
+    });
+    txt(`Your take: about ${fmt(h.loot * (1 - cut))} (the crew ${Math.round(cut * 100)}%)`, cx, y + 12, 12, '#7dff8a'); y += 24;
+    rowBox(4, 32); txt('START THE HEIST', cx + cw / 2, y + 16, 14, '#7dff8a', 'center', true); y += 38;
+    rowBox(5, 28); txt('back', cx + cw / 2, y + 14, 12, '#9ab', 'center'); y += 32;
+  } else if (PH.tab === 2) { // businesses
+    const cap = BIZ.filter(b => b.own).reduce((a, b) => a + b.wash, 0);
+    wrap(`Dirty money: ${fmt(player.dirty || 0)}. Your businesses wash ${fmt(cap)} an hour. Enter: mark one on the map.`, 11, '#9ab', 3); y += 6;
+    BIZ.forEach((b, i) => {
+      rowBox(i, 50); txt(b.name, cx, y + 13, 13, b.own ? '#7dff8a' : '#fff'); txt(b.own ? `till ${fmt(b.till)}` : fmt(b.price), cx + cw, y + 13, 12, b.own ? '#7dff8a' : '#ffd54a', 'right');
+      txt(`${where(b.x, b.y)} · ${fmt(b.inc)}/h · washes ${fmt(b.wash)}/h`, cx, y + 32, 10, '#8a96a6'); y += 56;
+    });
+  } else { // skills
+    const bars = (sk, nm, col) => {
+      txt(nm, cx, y + 14, 14, col); y += 22;
+      for (const k of Object.keys(SKN)) { txt(SKN[k], cx, y + 11, 11, '#cfd8e3'); ctx.fillStyle = '#222a35'; ctx.fillRect(cx + 90, y + 1, cw - 130, 10); ctx.fillStyle = col; ctx.fillRect(cx + 90, y + 1, (cw - 130) * sk[k] / 100, 10); txt(String(Math.floor(sk[k])), cx + cw, y + 11, 11, '#fff', 'right'); y += 18; }
+      y += 8;
+    };
+    bars(skOf(), PC_NAME[PC.on] === 'You' ? 'YOU' : 'BÁRA', PC_COL[PC.on]);
+    wrap('Driving: quicker off the line. Shooting: steadier aim and faster fire. Stamina: faster on foot. Quantum: tunnelling comes sooner (and Bára cuts cameras faster).', 10, '#8a96a6', 5); y += 8;
+    if (PC.alt && !NET.role) { bars(PC.alt.sk || { drive: 0, shoot: 0, stam: 0, quant: 0 }, PC.alt.key === 'bara' ? `BÁRA · ${fmt(PC.alt.cash)}${PC.alt.dirty ? ` + ${fmt(PC.alt.dirty)} dirty` : ''}` : `YOU · ${fmt(PC.alt.cash)}${PC.alt.dirty ? ` + ${fmt(PC.alt.dirty)} dirty` : ''}`, PC_COL[PC.alt.key]); wrap(`${tch ? 'The ⇆ button' : 'C'} switches between you, when you're not wanted or on a job.`, 10, '#8a96a6', 3); }
+  }
+  ctx.restore();
+}
+// the HUD: the description the police have, a call in progress, the feed's latest, the vault's progress, who you are
+function drawDeepHUD() {
+  const s = W < 600 ? 0.8 : 1;
+  let ry = 106 * s; // (under the cash, the lives and the quantum gear)
+  if (player.dirty > 0) { txt(`+${fmt(player.dirty)} dirty`, W - 16, ry, 13 * s, '#a8c98a', 'right'); ry += 18 * s; }
+  if (PC.on !== 'you' && !NET.role) txt('BÁRA', W - 16, ry, 12 * s, PC_COL.bara, 'right', true);
+  if (heat >= 1 && heat < 6 && DESC && !player.down) {
+    const WLv = WL[Math.min(10, Math.floor(heat))], y = (WLv ? 103 : 98) + 15, ok = descMatch();
+    txt(`looking for ${descText(DESC)}${!ok && !belief.seen ? ': not you, now' : ''}`, W / 2, y, 11, !ok && !belief.seen ? '#7dff8a' : '#ffb27a', 'center');
+  }
+  if (calls.length && !player.down) txt(`☎ a witness is phoning the police · ${Math.max(0, Math.ceil(calls[0].t - time))} s`, W / 2, heat >= 1 ? 130 : 52, 13, '#ffd54a', 'center');
+  const m = mission;
+  if (m && m.type === 'heist' && m.stage === 'go' && m.crack > 0) {
+    const bw = Math.min(220, W - 80), bx = (W - bw) / 2, by = H / 2 + 52; // (just under you)
+    ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillRect(bx, by, bw, 14); ctx.fillStyle = '#7dff8a'; ctx.fillRect(bx + 2, by + 2, (bw - 4) * clamp(m.crack / m.need, 0, 1), 10);
+    txt(m.plan.quiet ? 'CRACKING THE VAULT: stay at the door' : 'DRILLING THE VAULT: stay at the door', W / 2, by - 6, 12, '#7dff8a', 'center');
+  }
+  const t = FEED.toast;
+  if (t && !NET.role) {
+    const tw = Math.min(300, W - 32), x = W - 16 - tw, y = touchOn() || W < 600 ? 262 : 140, a = Math.min(1, t.t / 0.5, (5 - t.t) / 0.3);
+    ctx.globalAlpha = clamp(a, 0, 1); ctx.fillStyle = 'rgba(12,14,22,.88)'; ctx.fillRect(x, y, tw, 44); ctx.fillStyle = '#ff8ad8'; ctx.fillRect(x, y, 3, 44);
+    txt(`ψ-feed · ${t.p.who} · ${views(t.p.views)} views`, x + 10, y + 15, 10, '#ff8ad8');
+    const l = wrapLines(t.p.text, tw - 18, 'bold 11px ui-monospace, Menlo, Consolas, monospace'); txt(l[0] + (l.length > 1 ? '…' : ''), x + 10, y + 34, 11, '#eee');
+    ctx.globalAlpha = 1;
+  }
+}
+// what the deeper city adds to the world each frame (the host's: a guest only sees it)
+function updateDeep(dt) {
+  if (lab) return;
+  updateCalls(dt); updateFeed(dt); updateBiz(dt);
+  if (WAYPT && !player.hidden) { const P = pp(); if (d2(WAYPT.x, WAYPT.y, P.x, P.y) < 60 * 60 || mission) WAYPT = null; }
+  if (state === 'play' && !player.hidden) { if (hit('KeyB')) phoneOpen(); else if (hit('KeyC')) switchChar(); }
+}
+function deepReset() {
+  calls = []; DESC = null; WAYPT = null; WASHED = 0; bizT = 0;
+  Object.assign(FEED, { fame: 0, posts: [], cd: {}, toast: null, chaseT: 0, leakT: 8 });
+  for (const b of BIZ) Object.assign(b, { own: false, till: 0, ask: 0 });
+  for (const H of HEIST.list) Object.assign(H, { scouted: false, done: -9, n: 0 });
+  Object.assign(HEIST.plan, { quiet: true, driver: false, hacker: 0, gunman: false });
+  pcInit();
+}
+const deepSave = () => JSON.parse(JSON.stringify({ sk: player.sk, dirty: player.dirty || 0, pc: [PC.on, PC.alt, PC.been ? 1 : 0], fame: +FEED.fame.toFixed(1), posts: FEED.posts.slice(0, 12),
+  biz: BIZ.map(b => [b.own ? 1 : 0, Math.round(b.till)]), heist: HEIST.list.map(H => [H.scouted ? 1 : 0, H.done, H.n]), plan: HEIST.plan, washed: WASHED })); // (a copy: a new game must not change what was saved)
+function deepLoad(d) {
+  if (!d) return;
+  if (d.sk) player.sk = { ...d.sk }; player.dirty = d.dirty || 0;
+  if (d.pc && d.pc[1]) { PC.on = d.pc[0] === 'bara' ? 'bara' : 'you'; PC.alt = { ...d.pc[1] }; PC.alt.tunT = time; PC.been = !!d.pc[2]; }
+  FEED.fame = +d.fame || 0; FEED.posts = Array.isArray(d.posts) ? d.posts : [];
+  (d.biz || []).forEach((v, i) => { if (BIZ[i]) { BIZ[i].own = !!v[0]; BIZ[i].till = v[1] || 0; } });
+  (d.heist || []).forEach((v, i) => { if (HEIST.list[i]) Object.assign(HEIST.list[i], { scouted: !!v[0], done: v[1] ?? -9, n: v[2] || 0 }); });
+  if (d.plan) Object.assign(HEIST.plan, d.plan); WASHED = d.washed || 0;
+}
+
 // ---- save and continue: the game in progress is kept, one per map, every 20 s of play, when you pause and when the tab
 // goes to the background; the title screen offers to continue it, and game over clears it. What is kept: you (where you
 // are, and the car you are in), your cash, lives, weapons and quantum gear, the arcs, the day, the quantum computer,
@@ -13194,7 +13828,7 @@ function saveGame() {
     nDrops: player.nDrops || 0, tunAgo: Math.round(time - (player.tunT ?? time)), psi: Q.psi, ent: Q.ent, notes: [...Q.notes], arc: arcProg, day: dayN, dayT: +dayT.toFixed(5),
     qcWins, qcPaid: qcDay === dayN, chshPaid: chshDay === dayN, aodSolved: [...aodSolved], aodPaid: [...aodPaid], dbg: !!DBG.used, start: startSel,
     heat: +heat.toFixed(2), calm: Math.min(60, Math.round(time - lastCrime)), bel: heat >= 1 ? [Math.round(belief.x), Math.round(belief.y), Math.round(belief.sig)] : null,
-    wx: wxPack(), gar: GAR.map(g => [g.type, g.color, g.orn ? 1 : 0]), camp: [CAMP.ch, +Math.max(0, CAMP.at - campNow()).toFixed(3), CAMP.fails, CAMP.done ? 1 : 0, +Math.max(0, CAMP.blindTo - campNow()).toFixed(3)] };
+    wx: wxPack(), gar: GAR.map(g => [g.type, g.color, g.orn ? 1 : 0]), deep: deepSave(), camp: [CAMP.ch, +Math.max(0, CAMP.at - campNow()).toFixed(3), CAMP.fails, CAMP.done ? 1 : 0, +Math.max(0, CAMP.blindTo - campNow()).toFixed(3)] };
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(s)); saved = s; } catch (e) { /* storage unavailable, or full */ }
 }
 function clearSave() { saved = null; try { localStorage.removeItem(SAVE_KEY); } catch (e) { /* ignore */ } }
@@ -13218,6 +13852,7 @@ function continueGame() {
   heat = clamp(+s.heat || 0, 0, 10.99); lastCrime = time - (s.calm || 0);
   if (s.wx) wxUnpack(s.wx);
   for (const g of s.gar || []) if (CT[g[0]] && GAR.length < GAR_N) GAR.push({ type: g[0], color: g[1], orn: !!g[2] });
+  deepLoad(s.deep);
   if (s.camp) Object.assign(CAMP, { ch: Math.min(CHAP.length, s.camp[0] | 0), at: campNow() + (+s.camp[1] || 0), fails: s.camp[2] | 0, done: !!s.camp[3], blindTo: campNow() + (+s.camp[4] || 0) - (s.camp[4] ? 0 : 1) });
   if (heat >= 1) { const b = s.bel || [x, y, 0]; Object.assign(belief, { x: b[0], y: b[1], vx: 0, vy: 0, sig: b[2] || 0, seen: false, seeT: 0 }); }
   updateCamera(0, true); fillSpots(true); for (let i = 0; i < 30; i++) manageSpawns(1);
@@ -13226,7 +13861,7 @@ function continueGame() {
 const savedLine = () => saved && `${fmt(saved.cash)} · ${'♥'.repeat(Math.max(0, Math.min(9, saved.lives)))} · day ${(saved.day || 0) + 1}${saved.heat >= 1 ? ` · ${Math.floor(saved.heat)}★` : ''}`;
 function titleInit() {
   resetWorld();
-  player.hidden = true; player.car = null; dayT = 21 / 24; heat = 0; mission = null; wxReset(); campReset();
+  player.hidden = true; player.car = null; dayT = 21 / 24; heat = 0; mission = null; wxReset(); campReset(); deepReset();
   titleLook(true);
 }
 // the title screen slowly circles the chosen starting place
@@ -13522,6 +14157,8 @@ function frame(nowT) {
     updateGarageUI(dt);
   } else if (state === 'scene') {
     updateScene(dt);
+  } else if (state === 'phone') {
+    updatePhone(dt);
   } else if (state === 'over') {
     time += dt;
     if (hit('Enter', 'Tap', 'NumpadEnter')) newGame();
@@ -13548,6 +14185,7 @@ function frame(nowT) {
     if (state === 'bulb') drawBulb();
     if (state === 'garage') drawGarageUI();
     if (state === 'scene') drawScene();
+    if (state === 'phone') drawPhone();
   }
   dbgDraw(); DBG.ft += (performance.now() - ft0 - DBG.ft) * 0.05;
   for (const k in pressed) delete pressed[k];

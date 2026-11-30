@@ -50,6 +50,8 @@ To release, tag the commit (`git tag -a v7 -m "what changed"`) and push the tag 
 | Space | shoot on foot · handbrake in a car |
 | Enter / F / E | get in or out of cars (occupied ones too: you walk to the driver's door, open it, drag the driver out and climb in) · into a moored **boat** from the bank, out at a bank · at a jetty: go **fishing** |
 | Q / Tab | switch weapon |
+| **B** | your **phone**: the ψ-feed, heists, businesses, skills (the game waits while it's out) |
+| **C** | **switch** between yourself and Bára (not while wanted or on a job) · in a garage: a change of clothes |
 | **X** | **superposition**: split your car into 3 branches (press again to collapse) |
 | **T** | **entangle** with a car nearby · T again: measure the pair and **swap places** with it |
 | **G** | **optical tweezer**: pick up the empty car behind yours (G again drops it) |
@@ -62,7 +64,7 @@ To release, tag the commit (`git tag -a v7 -m "what changed"`) and push the tag 
 | O (title screen) | **online co-op** with a friend: host, then send them the link it gives you (or the room code) |
 | H (title screen) | your achievements |
 
-On phones and tablets, touch buttons appear automatically. On the title screen, tap the left half to play
+On phones and tablets, touch buttons appear automatically (📱 is the phone, 👥 switches characters). On the title screen, tap the left half to play
 and the right half for the Physics Lab.
 
 For testing there is a hidden **debug console**: type `debug` while playing (best while paused, since E and G also
@@ -198,6 +200,45 @@ end Director Měřička's van goes to your garage, if there is room. The debug c
 chapter's ψ, and `camp win` finishes the chapter you are in.
 
 The story's character portraits in `portraits/` were made with ChatGPT's image generator.
+
+## The deeper city: witnesses, heists, businesses, two of you
+
+Both maps have these. Your phone (**B**) keeps them together.
+
+- **Witnesses.** Out of a cop's sight a crime reaches the police only if someone sees it. A passer-by who saw it
+  phones them (☎ over their head, a few seconds); get to them first and the call is cut. What they report is what you
+  looked like: your car's make and colour or, on foot, your shirt. Until the police have their eyes on you again they
+  go by that description: in another car, or on foot in another shirt (every garage has a change of clothes), they
+  only know you close up. From six stars up the state knows exactly who you are.
+- **Heists.** Three a map, on real buildings: in inner Brno the ČSOB bank, the Museum of Applied Arts and the
+  Grandhotel; on the island Heisenberg Tower, the Museum of Uncertain History and Superposition Mall. Case the place
+  first (stay near it a few seconds), then plan it on the phone:
+  - **the way in.** Quiet, by the back door past sweeping cameras and patrolling guards: shoot a camera out from
+    outside its view, and a punch from behind knocks a guard out. Or loud, through the front: the alarm at once, but
+    the vault opens faster.
+  - **a crew, each for a cut.** A driver leaves a getaway car round the corner, and the police lose you sooner. A
+    hacker turns the cameras off and opens the vault faster: Vlasta for a cut, or Bára for nothing, in which case you
+    switch to her and open the junction box yourself. A gunman means no guards and a smaller police response.
+
+  Stand at the door until the vault is open, then get well away and shake off the police. A quiet job trips the
+  silent alarm 25 s after you leave, so be gone by then. The take is **dirty money**.
+- **Businesses** ($ on the map): a kebab stand, a car wash, a laundromat, a bar and a quantum start-up, bought with
+  clean cash. Each earns something every in-game hour into its till (empty it there with Enter). Each also washes
+  its share of dirty money an hour into clean cash, less a sixth. Dirty money doesn't count toward conquering the
+  city. If you're busted the police take all of it; if you're wasted half of it goes.
+- **Two of you.** C switches between yourself and Bára Kubitová, FIT BUT's PhD student from the story. Each of you has
+  your own cash, dirty money, guns, skills and place in the city, and the other waits where you left them. You can't
+  switch while wanted, on a job (a heist with Bára on the cameras excepted) or in co-op. The story itself is yours
+  alone.
+- **Skills**, 0 to 100 each, for each of you, grow with use:
+  - **driving** (fast driving) makes the car quicker off the line;
+  - **shooting** gives steadier aim and faster fire;
+  - **stamina** (running) makes you faster on foot;
+  - **quantum** (superposing, swapping, tunnelling) makes tunnelling come sooner and lets Bára cut cameras faster.
+- **The ψ-feed.** The city posts what you do: wrecks, chases, a downed helicopter, six stars and up, heists,
+  achievements. **Fame** (up to 100, fading slowly) makes jobs pay up to half as much again, but witnesses phone
+  sooner. While the police are looking for you, fans who spot you also post where you are, unless you no longer
+  look like the description.
 
 ## Fishing
 
