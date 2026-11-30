@@ -240,6 +240,14 @@ Both maps have these. Your phone (**B**) keeps them together.
   sooner. While the police are looking for you, fans who spot you also post where you are, unless you no longer
   look like the description.
 
+## Dustmen
+
+A wheelie bin stands on the pavement in front of every house (on the island, in front of every building). Garbage
+trucks do their rounds: two at a time in the morning, one in the afternoon, none at night. A truck stops beside each
+full bin, and a dustman in hi-vis jumps down, wheels the bin to the back, tips it in, wheels it back and climbs in
+again. An emptied bin fills up again within a day. Knock one over with your car and the next crew stands it up.
+The truck is a vehicle like any other: you can take it, and the dustman is left standing.
+
 ## Fishing
 
 Wooden jetties stand on the banks of the rivers, the lakes and the sea (in Brno: the reservoir, the Svratka and the

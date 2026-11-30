@@ -3308,6 +3308,7 @@ function updatePed(p, dt) {
   if (p.held) { p.moving = true; p.anim = (p.anim || 0) + dt * 20; return; } // (being dragged out of a car)
   if (p.vip) { p.moving = false; p.angle += Math.sin(time * 2) * dt; return; }
   if (p.guard && heat < 1 && !(p.flee > 0)) { guardStep(p, dt); return; }
+  if (p.dust) { if (p.flee > 0) { const D = p.dust; if (D.b.carried === p) { D.b.carried = null; D.b.tip = 0; } D.b.by = null; p.dust = null; } else { dustStep(p, dt); return; } }
   if (p.monk && !(p.flee > 0)) { monkStep(p, dt); return; }
   if (p.dazzle > 0) { p.dazzle -= dt; p.moving = false; p.angle += Math.sin(time * 7 + p.x) * dt * 2; return; } // (blinded by the ultraviolet catastrophe)
   p.moving = true;
@@ -4933,6 +4934,7 @@ function manageSpawns(dt) {
     const cop = Math.random() < (city ? 0.07 : 0.04);
     spawnTraffic(cop ? 'police' : pick(city ? CIV : CIV_RURAL), cop ? 'police' : 'ai');
   }
+  if (!player.hidden) spawnGarbage();
   // in Brno, as many people as live and work round here at this hour, and more of them where it's busier
   const want = BRNO ? pedWant() : { n: city ? 55 : town ? 34 : 6, top: 0 }, have = peds.filter(p => !p.dead && !p.tp).length;
   for (let k = Math.min(3, Math.ceil((want.n - have) / 12)); k > 0; k--) {
@@ -6862,6 +6864,7 @@ function updateWorld(dt) {
     else if (c.driver === 'service') aiService(c, dt);
     else if (c.driver === 'boat') aiBoat(c, dt);
     else if (c.driver === 'camp') aiCamp(c, dt);
+    else if (c.driver === 'bin') aiBin(c, dt);
     else if (c.driver !== 'player') applyControls(c, 0, 0, true, dt);
     moveCar(c, dt);
     if (c.parked && (Math.abs(c.x - px) > 0.5 || Math.abs(c.y - py) > 0.5)) c.moved = true;
@@ -6901,6 +6904,7 @@ function updateWorld(dt) {
     updateBelief(dt);
     updateWanted(dt);
     updateDeep(dt);
+    updateBins();
     // the wanted level fades once the police have lost track of you
     if (heat > 0 && time - lastCrime > 5 && !belief.seen && (belief.sig > 250 || heat < 1 || Q.decoyT > 0)) heat = Math.max(heat >= 7 ? Math.floor(heat) : 0, heat - dt * 0.12 * (mission && mission.type === 'heist' && mission.plan.driver && mission.stage === 'escape' ? 2 : 1)); // (from 7 up only the level's way out ends it)
     updateLink(dt);
@@ -9485,6 +9489,7 @@ function drawWorld() {
   drawSignals(v);
   drawDecals(v);
   drawWantedGround(v);
+  drawBins();
   drawMarkers();
   drawCampGround();
   drawBiz(); drawHeist(); drawAltChar();
@@ -13207,6 +13212,149 @@ function drawCampHUD() {
   ctx.fillStyle = '#fff'; ctx.font = 'bold 15px serif'; ctx.textAlign = 'center'; ctx.fillText('ψ', ax, ay + 5);
   txt(d / PXM > 950 ? `${(d / PXM / 1000).toFixed(1)} km` : `${Math.round(d / PXM / 10) * 10} m`, ax, ay + 30, 10, '#d9c8ff', 'center');
 }
+// ============================================================ the dustmen
+// A wheelie bin on the pavement in front of every house (in front of every building, on the island), found area by
+// area as you come near. Garbage trucks do their rounds (mostly in the morning): one stops beside each full bin, a
+// dustman in hi-vis gets out, wheels the bin to the back, the lift tips it in, and he wheels it back, empty, and climbs
+// in again. A bin fills up again in a day. Knock one over and the next crew stands it up.
+CT.garbage = { label: 'Garbage Truck', w: 20, l: 50, max: 210, acc: 105, turn: 1.8, hp: 520, mass: 2.8, colors: ['#f08a00'], draw: drawGarbage };
+const BIN_CH = 32, BIN_CELLS = new Map(); // (bins, per 32-tile square)
+let BLD_CELLS = null;
+const RESID = new Set(['house', 'flats', 'yes', undefined, 'farmhouse', 'cabin']);
+function binCell(cx, cy) {
+  const key = cy * 4096 + cx; let L = BIN_CELLS.get(key); if (L) return L;
+  if (!BLD_CELLS) { // (the buildings, by the square their middle is in: once)
+    BLD_CELLS = new Map(); const seen = new Set();
+    for (const b of buildings) {
+      const g = b.grp !== undefined ? b.grp : b; if (seen.has(g)) continue; seen.add(g);
+      if (!RESID.has(B5 ? b.bk : b.kind) || b.w * b.h > (60 * T) ** 2) continue;
+      const k = Math.floor((b.y + b.h / 2) / T / BIN_CH) * 4096 + Math.floor((b.x + b.w / 2) / T / BIN_CH);
+      (BLD_CELLS.get(k) || BLD_CELLS.set(k, []).get(k)).push(b);
+    }
+  }
+  L = []; BIN_CELLS.set(key, L);
+  const near = (x, y) => { for (let j = cy - 1; j <= cy + 1; j++) for (let i = cx - 1; i <= cx + 1; i++) { const N = BIN_CELLS.get(j * 4096 + i); if (N && N.some(o => d2(o.hx, o.hy, x, y) < 46 * 46)) return true; } return false; };
+  for (const b of BLD_CELLS.get(key) || []) {
+    const x0 = Math.floor(b.x / T), y0 = Math.floor(b.y / T), x1 = Math.floor((b.x + b.w) / T), y1 = Math.floor((b.y + b.h) / T), mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+    let best = null, bd = 1e9;
+    for (let j = y0 - 2; j <= y1 + 2; j++) for (let i = x0 - 2; i <= x1 + 2; i++) {
+      if (i > x0 && i < x1 && j > y0 && j < y1) continue; // (the ring round it)
+      if (tile(i, j) !== WALK) continue;
+      let road = null; for (let v = -2; v <= 2 && !road; v++) for (let u = -2; u <= 2 && !road; u++) if (tile(i + u, j + v) === ROAD) road = [u, v];
+      if (!road) continue;
+      const d = (i - mx) ** 2 + (j - my) ** 2; if (d < bd) { bd = d; best = [i, j, road]; }
+    }
+    if (!best) continue;
+    const [i, j, [u, v]] = best, x = (i + 0.5) * T - u * 4, y = (j + 0.5) * T - v * 4; // (back from the kerb a little)
+    if (circleSolid(x, y, 4) || near(x, y) || L.some(o => d2(o.hx, o.hy, x, y) < 46 * 46)) continue;
+    const h = hash3(i, j, 77);
+    L.push({ hx: x, hy: y, x, y, a: Math.atan2(v, u), full: true, refill: 0, down: false, by: null, tip: 0, col: h < 0.7 ? '#2f4f3a' : h < 0.85 ? '#2d5aa0' : '#d8b21f' });
+  }
+  return L;
+}
+const binFull = b => b.full || time >= b.refill;
+function binsNear(x, y, r) {
+  const out = [], c0 = Math.floor((x - r) / T / BIN_CH), c1 = Math.floor((x + r) / T / BIN_CH), r0 = Math.floor((y - r) / T / BIN_CH), r1 = Math.floor((y + r) / T / BIN_CH);
+  for (let j = r0; j <= r1; j++) for (let i = c0; i <= c1; i++) for (const b of binCell(i, j)) if (d2(b.hx, b.hy, x, y) < r * r) out.push(b);
+  return out;
+}
+// the truck: on its round, it looks for a full bin by the kerb beside it and stops
+function aiBin(c, dt) {
+  const J = c.bins;
+  if (!J) {
+    aiTraffic(c, dt);
+    if ((c.binCd = (c.binCd || 0) - dt) > 0) return;
+    c.binCd = 0.2;
+    const ca = Math.cos(c.angle), sa = Math.sin(c.angle);
+    const b = binsNear(c.x, c.y, 70).find(b => !b.by && (binFull(b) || b.down) && Math.abs((b.hx - c.x) * ca + (b.hy - c.y) * sa) < 18 && Math.abs(-(b.hx - c.x) * sa + (b.hy - c.y) * ca) < 60);
+    if (b) { b.by = c; c.bins = { b, t: 0, crew: null }; }
+    return;
+  }
+  applyControls(c, 0, 0, true, dt); c.ai.np = 0;
+  J.t += dt;
+  if (!J.crew && Math.abs(c.speed) < 4 && J.t > 0.6) { // (the door opens, the dustman jumps down on the kerb side)
+    const b = J.b, side = -(b.hx - c.x) * Math.sin(c.angle) + (b.hy - c.y) * Math.cos(c.angle) > 0 ? 1 : 0;
+    const s = sideSpot(c, side) || sideSpot(c);
+    if (!s) { binDone(c); return; }
+    const p = makePed(s.x, s.y); Object.assign(p, { shirt: '#ff7d14', pants: '#26313d', hair: pick(['#222', '#4a2f1b', '#ddd']), hp: 40, speed: 60, dust: { c, b, st: 'to' } });
+    J.crew = p; c.door = 1;
+  }
+  const p = J.crew;
+  if (J.t > 40 || (p && (!peds.includes(p) || p.dead || !p.dust))) binDone(c); // (they gave up, or he ran)
+}
+function binDone(c) {
+  const J = c.bins; if (!J) return;
+  const b = J.b; if (b.by === c) { b.by = null; if (b.carried) { b.carried = null; b.x = b.hx; b.y = b.hy; } b.tip = 0; }
+  if (J.crew && J.crew.dust) J.crew.dust = null;
+  c.bins = null; c.binCd = 3; c.ai.np = 0; // (it keeps its lane: on along it)
+}
+// the dustman: to the bin, with it to the back of the truck, the lift, back to where it stands, and in again
+function dustStep(p, dt) {
+  const D = p.dust, c = D.c, b = D.b;
+  if (c.dead || c.driver !== 'bin' || c.bins === null || !cars.includes(c) || d2(c.x, c.y, p.x, p.y) > 220 * 220) { // (the truck went without him)
+    if (b.carried === p) { b.carried = null; b.tip = 0; } b.by = null; p.dust = null; return;
+  }
+  const ca = Math.cos(c.angle), sa = Math.sin(c.angle), l = CT.garbage.l;
+  const go = (x, y, sp) => { const d = Math.hypot(x - p.x, y - p.y); if (d < 5) return true; const a = Math.atan2(y - p.y, x - p.x); p.angle = a; p.moving = true; p.anim += dt * 10; moveFree(p, Math.cos(a) * sp, Math.sin(a) * sp, dt, 4); return false; };
+  const rear = { x: c.x - ca * (l / 2 + 7), y: c.y - sa * (l / 2 + 7) };
+  if (D.st === 'to') { if (go(b.x, b.y, 62)) { D.st = 'carry'; b.carried = p; b.down = false; } }
+  else if (D.st === 'carry') { if (go(rear.x, rear.y, 48)) { D.st = 'tip'; D.t = 0; p.angle = c.angle; } }
+  else if (D.st === 'tip') {
+    p.moving = false; D.t += dt; b.tip = Math.min(1, D.t / 0.7) - Math.max(0, (D.t - 1.6) / 0.6);
+    if (D.t > 0.7 && D.t < 1.6 && Math.random() < 0.5 && onScreen(rear.x, rear.y)) addPart(rear.x - ca * 2, rear.y - sa * 2, ca * rand(20, 50) + rand(-15, 15), sa * rand(20, 50) + rand(-15, 15), 0.4, rand(1.5, 2.5), pick(['#6b5a3a', '#8a8a7a', '#c9c2a8', '#3a5a2a']), 0, true);
+    if (D.t > 2.2) { b.tip = 0; b.full = false; b.refill = time + DAY_LEN * rand(0.6, 1); D.st = 'back'; if (onScreen(p.x, p.y)) sfx.clink(); }
+  }
+  else if (D.st === 'back') { if (go(b.hx, b.hy, 48)) { b.carried = null; b.x = b.hx; b.y = b.hy; D.st = 'in'; } }
+  else if (D.st === 'in') { const s = sideSpot(c, 1) || sideSpot(c) || c; if (go(s.x, s.y, 62)) { peds.splice(peds.indexOf(p), 1); b.by = null; c.bins.crew = null; c.door = 1; binDone(c); c.binCd = 1.5; } }
+  if (b.carried === p) { b.x = p.x + Math.cos(p.angle) * 7; b.y = p.y + Math.sin(p.angle) * 7; b.a = p.angle; }
+}
+// trucks on their rounds where there are bins: two in the morning, one later in the day, none at night
+function spawnGarbage() {
+  const h = gameH(dayT * 24), want = h >= 5 && h < 12 ? 2 : h >= 12 && h < 19 ? 1 : 0;
+  if (!want || lab || Math.random() > 0.15) return;
+  const P = pp(), have = cars.filter(c => c.type === 'garbage' && c.driver === 'bin').length;
+  if (have >= want || binsNear(P.x, P.y, 900).length < 6) return;
+  const c = spawnTraffic('garbage', 'bin'); if (c) c.color = '#f08a00';
+}
+// knocked over by a car
+function updateBins() {
+  const c = player.car; if (!c || Math.abs(c.speed) < 70 || lab) return;
+  for (const b of binsNear(c.x, c.y, 26)) if (!b.down && !b.carried && d2(b.x, b.y, c.x, c.y) < (CT[c.type].w / 2 + 6) ** 2) {
+    b.down = true; b.a = c.angle; b.x += Math.cos(c.angle) * 10; b.y += Math.sin(c.angle) * 10;
+    if (binFull(b)) for (let k = 0; k < 10; k++) addPart(b.x, b.y, Math.cos(c.angle) * rand(30, 90) + rand(-30, 30), Math.sin(c.angle) * rand(30, 90) + rand(-30, 30), 0.6, rand(1.5, 3), pick(['#6b5a3a', '#c9c2a8', '#e8e8e8', '#3a5a2a']));
+    if (onScreen(b.x, b.y)) sfx.thud();
+  }
+}
+function drawBins() {
+  const v = viewRect(20); if (cam.zoom < 0.45) return;
+  for (const b of binsNear((v.x0 + v.x1) / 2, (v.y0 + v.y1) / 2, Math.hypot(v.x1 - v.x0, v.y1 - v.y0) / 2)) {
+    if (b.x < v.x0 || b.x > v.x1 || b.y < v.y0 || b.y > v.y1) continue;
+    ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(b.a + Math.PI);
+    if (b.tip > 0) { ctx.translate(-b.tip * 4, 0); ctx.scale(1 - b.tip * 0.35, 1 + b.tip * 0.15); } // (up on the lift, tipped in)
+    if (b.down) { ctx.rotate(Math.PI / 2); ctx.globalAlpha = 0.9; }
+    ctx.fillStyle = 'rgba(0,0,0,.3)'; ctx.fillRect(-3.2, -3.2, 8, 8);
+    ctx.fillStyle = b.col; rrect(-4, -4, 8, 8, 1.2); ctx.strokeStyle = 'rgba(235,240,230,.55)'; ctx.lineWidth = 0.8; ctx.strokeRect(-4, -4, 8, 8);
+    ctx.fillStyle = shade(b.col, 0.7); ctx.fillRect(-4, -4, 2, 8); // (the hinge of the lid, toward the street)
+    ctx.fillStyle = '#111'; ctx.fillRect(-4.6, -3.6, 1.2, 2); ctx.fillRect(-4.6, 1.6, 1.2, 2); // (wheels)
+    if (binFull(b) && !b.tip) { ctx.fillStyle = '#3b3b3b'; ctx.beginPath(); ctx.arc(1.5, 0.5, 2, 0, TAU); ctx.fill(); } // (a bag that won't let the lid shut)
+    ctx.restore(); ctx.globalAlpha = 1;
+  }
+}
+function drawGarbage(c) { // a cab, the compactor body with its ribs, the hopper at the back, amber lights while it works
+  const l = CT.garbage.l, w = CT.garbage.w;
+  ctx.save(); ctx.translate(c.x, c.y); ctx.rotate(c.angle);
+  if (!c.ghost) { ctx.fillStyle = 'rgba(0,0,0,.35)'; rrect(-l / 2 + 2, -w / 2 + 3, l, w, 4); }
+  if (c.dead) { ctx.fillStyle = '#242424'; rrect(-l / 2, -w / 2, l, w, 3); ctx.restore(); return; }
+  ctx.fillStyle = '#f2f2f2'; rrect(l / 2 - 13, -w / 2, 13, w, 3); // the cab
+  ctx.fillStyle = '#1b2631'; ctx.fillRect(l / 2 - 5, -w / 2 + 2, 3, w - 4);
+  ctx.fillStyle = c.color; ctx.fillRect(-l / 2 + 7, -w / 2, l - 20, w); // the body
+  ctx.fillStyle = shade(c.color, 0.8); for (let x = -l / 2 + 11; x < l / 2 - 14; x += 6) ctx.fillRect(x, -w / 2, 1.6, w);
+  ctx.fillStyle = '#f2f2f2'; ctx.fillRect(-l / 2 + 7, -1.2, l - 20, 2.4);
+  ctx.fillStyle = '#4a4f57'; rrect(-l / 2, -w / 2 + 1, 8, w - 2, 2); ctx.fillStyle = '#16181c'; ctx.fillRect(-l / 2 + 1, -w / 2 + 4, 3, w - 8); // the hopper
+  if (c.bins && Math.sin(time * 10) > 0) { ctx.fillStyle = '#ffb300'; ctx.beginPath(); ctx.arc(l / 2 - 10, -w / 2 + 3, 2, 0, TAU); ctx.arc(l / 2 - 10, w / 2 - 3, 2, 0, TAU); ctx.fill(); }
+  ctx.restore();
+}
+
 // ============================================================ the city, deeper: witnesses, skills, the phone and its
 // ψ-feed, businesses and dirty money, Bára as a second character you can switch to, and heists you plan
 
